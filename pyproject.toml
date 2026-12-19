@@ -1,0 +1,48 @@
+[project]
+name = "scoutkeep"
+dynamic = ["version"]
+description = "Self-hosted dashboard that discovers the services in your server network by itself"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14",
+    "pydantic-settings>=2.6",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+mysql = ["pymysql>=1.1", "cryptography>=43"]   # cryptography: MySQL 8 caching_sha2_password
+
+[project.scripts]
+scoutkeep-web = "scoutkeep.web.server:main"
+scoutkeep-worker = "scoutkeep.worker:main"
+scoutkeep-migrate = "scoutkeep.db:migrate_main"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "httpx>=0.28", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/scoutkeep/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/scoutkeep"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]

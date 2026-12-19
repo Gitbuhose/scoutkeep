@@ -1,0 +1,55 @@
+# docker compose up -d --build   (run in deploy/docker)
+#
+# Two services from one image: "web" serves the UI and migrates the database, "worker" scans.
+# The worker needs a route into the networks it scans; pick one of the three ways below.
+
+x-scoutkeep: &scoutkeep
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile
+  image: scoutkeep:local
+  restart: unless-stopped
+  volumes:
+    # SQLite needs a local filesystem: a named volume or a local bind mount, not NFS/CIFS.
+    - scoutkeep-data:/var/lib/scoutkeep
+  environment:
+    SCOUTKEEP_LOG_LEVEL: INFO
+    # SCOUTKEEP_SCAN_INTERVAL: 3600
+    # SCOUTKEEP_DATABASE_URL: mysql+pymysql://scoutkeep:CHANGE-ME@db.example.com/scoutkeep
+
+services:
+  web:
+    <<: *scoutkeep
+    command: scoutkeep-web
+    ports:
+      - "8080:8080"
+
+  worker:
+    <<: *scoutkeep
+    command: scoutkeep-worker
+    depends_on:
+      web:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    # 1. Default bridge (nothing to set): scans through the Docker host.
+    # 2. Own address in the server network (macvlan): uncomment here and under "networks" below.
+    # networks:
+    #   default:
+    #   servernet:
+    #     ipv4_address: 192.0.2.50
+    # 3. Host network: simplest, the worker uses the host's network directly.
+    # network_mode: host
+
+volumes:
+  scoutkeep-data:
+
+# networks:
+#   servernet:
+#     driver: macvlan
+#     driver_opts:
+#       parent: eth0
+#     ipam:
+#       config:
+#         - subnet: 192.0.2.0/24
+#           gateway: 192.0.2.1

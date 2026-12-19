@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import threading
+from datetime import datetime
+
+import pytest
+from sqlalchemy import inspect, text
+
+from scoutkeep import db, worker
+from scoutkeep.config import get_settings
+
+
+def test_default_url_is_sqlite_in_data_dir(data_dir):
+    assert db.get_engine().url.database == str(data_dir / "scoutkeep.db")
+
+
+def test_migrate_creates_tables_and_is_repeatable():
+    db.migrate()
+    db.migrate()
+    engine = db.get_engine()
+    assert {"worker_heartbeat", "scan_run", "alembic_version"} <= set(inspect(engine).get_table_names())
+    assert db.schema_is_current(engine)
+
+
+def test_sqlite_uses_wal():
+    with db.get_engine().connect() as conn:
+        assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
+
+
+def test_worker_waits_for_schema():
+    engine = db.get_engine()
+    assert not db.schema_is_current(engine)
+    with pytest.raises(TimeoutError):
+        db.wait_for_schema(engine, poll=0.01, timeout=0.05)
+
+
+def test_worker_stops_while_waiting_for_schema():
+    stop = threading.Event()
+    stop.set()
+    assert db.wait_for_schema(db.get_engine(), poll=30, stop=stop) is False
+    worker.run(stop)  # returns at once instead of waiting for a schema that never comes
+
+
+def test_config_file_and_env_precedence(data_dir, monkeypatch):
+    conf = data_dir / "config.env"
+    conf.write_text("SCOUTKEEP_WEB_PORT=9000\nSCOUTKEEP_SCAN_INTERVAL=120\nSCOUTKEEP_LOG_LEVEL=debug\n")
+    monkeypatch.setenv("SCOUTKEEP_CONFIG", str(conf))
+    monkeypatch.setenv("SCOUTKEEP_SCAN_INTERVAL", "300")
+    s = get_settings.__wrapped__()
+    assert (s.web_port, s.scan_interval, s.log_level) == (9000, 300, "DEBUG")
+
+
+def test_worker_writes_heartbeat():
+    db.migrate()
+    worker.beat(started_at=datetime(2026, 1, 1))
+    worker.beat(started_at=datetime(2026, 1, 1))
+    with db.get_engine().connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM worker_heartbeat")).scalar() == 1
