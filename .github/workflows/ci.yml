@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run pytest
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      # Docker and LXC install the built wheel, not the source tree: check that it is complete.
+      - name: Wheel smoke test
+        run: |
+          uv build --wheel --out-dir /tmp/dist
+          uv venv /tmp/wheel-venv
+          uv pip install --python /tmp/wheel-venv/bin/python /tmp/dist/*.whl
+          export SCOUTKEEP_DATA_DIR=/tmp/sk-data SCOUTKEEP_WEB_PORT=18080
+          /tmp/wheel-venv/bin/scoutkeep-migrate
+          /tmp/wheel-venv/bin/scoutkeep-web & sleep 5
+          curl -fsS http://127.0.0.1:18080/healthz
+          curl -fsS http://127.0.0.1:18080/static/vendor/htmx-2.0.4.min.js -o /dev/null

@@ -1,0 +1,20 @@
+[Unit]
+Description=ScoutKeep web UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scoutkeep
+Group=scoutkeep
+ExecStart=/opt/scoutkeep/.venv/bin/scoutkeep-web
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/scoutkeep
+
+[Install]
+WantedBy=multi-user.target

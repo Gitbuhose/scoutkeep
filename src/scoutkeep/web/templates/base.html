@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{% block title %}ScoutKeep{% endblock %}</title>
+<link rel="icon" href="/static/logo.svg?v={{ version }}" type="image/svg+xml">
+<link rel="stylesheet" href="/static/scoutkeep.css?v={{ version }}">
+<script src="/static/vendor/htmx-2.0.4.min.js" defer></script>
+<script src="/static/scoutkeep.js?v={{ version }}" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><img src="/static/logo.svg?v={{ version }}" alt="" width="28" height="28"> ScoutKeep</a>
+  <nav>
+    <a href="/" aria-current="page">{{ t("Dashboard") }}</a>
+    <span class="soon" title="{{ t('Comes with a later version.') }}">{{ t("Newly discovered") }}</span>
+    <span class="soon" title="{{ t('Comes with a later version.') }}">{{ t("Settings") }}</span>
+  </nav>
+  <span class="lang">
+    <a href="?lang=en"{% if lang == "en" %} aria-current="true"{% endif %}>EN</a>
+    <a href="?lang=de"{% if lang == "de" %} aria-current="true"{% endif %}>DE</a>
+  </span>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<footer>ScoutKeep {{ version }}</footer>
+</body>
+</html>
