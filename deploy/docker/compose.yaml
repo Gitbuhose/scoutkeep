@@ -14,6 +14,9 @@ x-scoutkeep: &scoutkeep
     - scoutkeep-data:/var/lib/scoutkeep
   environment:
     SCOUTKEEP_LOG_LEVEL: INFO
+    # Times in the UI; the image itself runs in UTC.
+    # SCOUTKEEP_TIMEZONE: Europe/Berlin
+    # SCOUTKEEP_PUBLIC_DASHBOARD: "false"
     # SCOUTKEEP_SCAN_INTERVAL: 3600
     # SCOUTKEEP_DATABASE_URL: mysql+pymysql://scoutkeep:CHANGE-ME@db.example.com/scoutkeep
 
@@ -27,6 +30,7 @@ services:
   worker:
     <<: *scoutkeep
     command: scoutkeep-worker
+    stop_grace_period: 30s   # a running scan is stopped cleanly
     depends_on:
       web:
         condition: service_healthy

@@ -1,0 +1,7 @@
+id: paperless-ngx
+name: Paperless-ngx
+icon: paperless-ngx
+category: Documents
+match:
+  - title: "Paperless-ngx"
+  - body: "paperless-ngx"

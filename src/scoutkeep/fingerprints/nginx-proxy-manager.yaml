@@ -1,0 +1,6 @@
+id: nginx-proxy-manager
+name: Nginx Proxy Manager
+icon: nginx-proxy-manager
+category: Network
+match:
+  - title: "Nginx Proxy Manager"

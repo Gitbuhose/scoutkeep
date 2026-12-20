@@ -1,0 +1,141 @@
+"""The scanner against small servers on 127.0.0.1 (no network needed)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+from scoutkeep.scanner import cli
+from scoutkeep.scanner import fingerprints as fpmod
+from scoutkeep.scanner.core import (
+    RateLimiter,
+    extract_title,
+    icon_links,
+    scan,
+    sniff_image,
+    tcp_check,
+)
+
+FPS = fpmod.load(fpmod.SHIPPED)
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+
+
+def page(title: str, extra: str = "") -> bytes:
+    return f"<html><head><title>{title}</title>{extra}</head><body>hi</body></html>".encode()
+
+
+def run(*args, **kw):
+    return asyncio.run(scan(*args, **kw))
+
+
+def test_title_icon_links_and_sniffing():
+    assert extract_title(b"<TITLE lang=x>\n  Caf&eacute;  &amp; Co\n</title>") == "Café & Co"
+    assert extract_title(b"<html>no title</html>") is None
+    raw = (
+        b'<link rel="mask-icon" href="/mask.svg"><link rel="apple-touch-icon" href="/apple.png">'
+        b"<link href='/fav.ico' rel='shortcut icon'><link rel=stylesheet href=/x.css>"
+    )
+    assert icon_links(raw) == ["/fav.ico", "/apple.png"]
+    assert sniff_image(PNG) == "image/png"
+    assert sniff_image(b"\0\0\1\0rest") == "image/x-icon"
+    assert sniff_image(b'<?xml version="1.0"?>\n<svg xmlns="..."/>') == "image/svg+xml"
+    assert sniff_image(b"<html>not found</html>") is None
+
+
+def test_tcp_check_open_and_closed(http_server, free_port):
+    port = http_server({"/": (200, {}, b"ok")})
+    assert asyncio.run(tcp_check("127.0.0.1", port, 1)).open
+    closed = asyncio.run(tcp_check("127.0.0.1", free_port, 1))
+    assert not closed.open and not closed.timed_out
+
+
+def test_scan_finds_web_service_with_title_favicon_and_fingerprint(http_server, free_port):
+    port = http_server(
+        {
+            "/": (200, {"server": "test/1.0"}, page("Grafana", '<link rel="icon" href="/f.png">')),
+            "/f.png": (200, {}, PNG),
+        }
+    )
+    result = run(["127.0.0.1"], [port, free_port], FPS, rate=0)
+    assert result.tried == 2 and len(result.findings) == 1
+    f = result.findings[0]
+    assert (f.port, f.scheme, f.http.status, f.http.title) == (port, "http", 200, "Grafana")
+    assert f.http.headers["server"] == "test/1.0"
+    assert (f.http.favicon, f.http.favicon_type) == (PNG, "image/png")
+    assert (f.fingerprint.id, f.reason) == ("grafana", "title")
+
+
+def test_unknown_service_and_favicon_fallback(http_server):
+    port = http_server({"/": (200, {}, page("Index of /")), "/favicon.ico": (200, {}, b"\0\0\1\0icon")})
+    f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+    assert f.fingerprint is None and f.http.title == "Index of /"
+    assert f.http.favicon_type == "image/x-icon"
+
+
+def test_redirect_on_same_host_is_followed(http_server):
+    port = http_server({"/": (302, {"location": "/login"}, b""), "/login": (200, {}, page("Uptime Kuma"))})
+    f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+    assert f.http.redirect == f"http://127.0.0.1:{port}/login"
+    assert f.http.title == "Uptime Kuma" and f.fingerprint.id == "uptime-kuma"
+
+
+def test_redirect_to_another_host_is_not_followed(http_server):
+    port = http_server({"/": (302, {"location": "https://sso.example.com/"}, b"")})
+    f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+    assert f.http.status == 302 and f.http.redirect == "https://sso.example.com/"
+
+
+def test_probe_when_nothing_matched_passively(http_server):
+    port = http_server({"/": (200, {}, page("Login")), "/api/health": (200, {}, b'{"database": "ok"}')})
+    f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+    assert (f.fingerprint.id, f.reason) == ("grafana", "path:/api/health")
+
+
+def test_https_with_self_signed_certificate(http_server, tls_context):
+    port = http_server({"/": (200, {}, page("Portainer"))}, tls=tls_context)
+    f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+    assert f.scheme == "https" and f.fingerprint.id == "portainer"
+
+
+def test_open_port_that_does_not_speak_http(tcp_only_server):
+    f = run(["127.0.0.1"], [tcp_only_server], FPS, rate=0, timeout=0.5).findings[0]
+    assert f.http is None and f.scheme is None
+
+
+def test_progress_and_cancel(http_server):
+    port = http_server({"/": (200, {}, page("x"))})
+    calls = []
+    result = run(
+        ["127.0.0.1"] * 1,
+        list(range(port, port + 1)),
+        FPS,
+        rate=0,
+        progress=lambda d, t, f: calls.append((d, t, f)),
+    )
+    assert calls[-1] == (1, 1, 1) and not result.cancelled
+    # a slow scan (rate limit), cancelled at the first progress tick
+    result = run(
+        ["127.0.0.1"], range(40000, 40200), FPS, rate=20, cancelled=lambda: True, progress_every=0.05
+    )
+    assert result.cancelled and result.tried < 20 and result.findings == []
+
+
+def test_rate_limiter_spaces_connections():
+    async def go():
+        lim = RateLimiter(50)
+        start = time.monotonic()
+        for _ in range(11):
+            await lim.wait()
+        return time.monotonic() - start
+
+    assert 0.18 < asyncio.run(go()) < 0.6  # 10 intervals of 20 ms
+
+
+def test_cli_json(http_server, free_port, capsys):
+    port = http_server({"/": (200, {}, page("Jellyfin"))})
+    assert cli.main(["127.0.0.1", "--ports", f"{port},{free_port}", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["tried"] == 2
+    assert [(r["address"], r["fingerprint"]) for r in out["found"]] == [(f"127.0.0.1:{port}", "jellyfin")]
+    assert cli.main(["192.0.2.0/8"]) == 2

@@ -1,0 +1,7 @@
+id: synology-dsm
+name: Synology DSM
+icon: synology-dsm
+category: Storage
+match:
+  - title: "Synology"
+  - body: "SYNO\\.SDS"

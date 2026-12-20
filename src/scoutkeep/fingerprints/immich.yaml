@@ -1,0 +1,9 @@
+id: immich
+name: Immich
+icon: immich
+category: Media
+match:
+  - title: "^Immich$"
+probe:
+  - path: /api/server/ping
+    body: '"res" *: *"pong"'

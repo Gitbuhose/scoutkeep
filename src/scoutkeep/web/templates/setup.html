@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Welcome") }} · ScoutKeep{% endblock %}
+{% block content %}
+<div class="narrow">
+  <form class="form" method="post" action="/setup">
+    <h2>{{ t("Welcome to ScoutKeep!") }}</h2>
+    <p class="hint" style="font-size: 15px">{{ t("First set a password for the admin. The admin sets up scans and brings found services to the dashboard.") }}</p>
+    {% if error == "differ" %}<p class="alert" role="alert" style="margin: 0">{{ t("The two passwords differ.") }}</p>{% endif %}
+    {% if error == "short" %}<p class="alert" role="alert" style="margin: 0">{{ t("The password needs at least 8 characters.") }}</p>{% endif %}
+    <label>{{ t("Name") }}<input type="text" value="admin" autocomplete="username" readonly></label>
+    <label>{{ t("Password") }}<input type="password" name="password" autocomplete="new-password" minlength="8" required autofocus></label>
+    <label>{{ t("Password again") }}<input type="password" name="password2" autocomplete="new-password" minlength="8" required></label>
+    <div class="buttons"><button class="btn primary" type="submit">{{ t("Set password") }}</button></div>
+  </form>
+</div>
+{% endblock %}

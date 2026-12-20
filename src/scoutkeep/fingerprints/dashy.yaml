@@ -1,0 +1,6 @@
+id: dashy
+name: Dashy
+icon: dashy
+category: Tools
+match:
+  - title: "^Dashy"

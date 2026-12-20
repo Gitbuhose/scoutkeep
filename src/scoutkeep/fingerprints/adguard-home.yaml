@@ -1,0 +1,10 @@
+id: adguard-home
+name: AdGuard Home
+icon: adguard-home
+category: Network
+match:
+  - title: "AdGuard Home"
+  - body: "AdGuard Home"
+probe:
+  - path: /login.html
+    body: "AdGuard Home"

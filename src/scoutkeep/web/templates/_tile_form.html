@@ -1,0 +1,43 @@
+{% from "_macros.html" import icon %}
+<form class="form" method="post" action="{{ form.action }}" data-tile-form>
+  <h2>{{ t("This is how the tile will look") }}</h2>
+  <div class="preview" aria-hidden="true">
+    <span data-preview-icon>{{ icon(None, "?", "#6d28d9", "#ebe1ff") }}</span>
+    <span class="name" data-preview-name>{{ form.name }}</span>
+    <p class="cat" data-preview-cat>{{ form.category }}</p>
+  </div>
+  <label>{{ t("Name") }}<input type="text" name="name" value="{{ form.name }}" required maxlength="100" data-field="name"></label>
+  <label>{{ t("Category") }}
+    <input type="text" name="category" value="{{ form.category }}" list="category-list" required maxlength="64" data-field="cat">
+    <datalist id="category-list">{% for c in form.categories %}<option value="{{ c }}">{% endfor %}</datalist>
+  </label>
+  <label>{{ t("Address") }}<input type="url" name="url" value="{{ form.url }}" required maxlength="500"></label>
+  <fieldset class="icons">
+    <legend>{{ t("Icon") }}</legend>
+    <div class="icon-choices">
+      <label class="icon-choice">
+        <input type="radio" name="icon_kind" value="lib"{% if form.icon_kind == "lib" %} checked{% endif %}>
+        <span data-choice="lib">{{ icon("/icons/lib/" ~ form.icon_ref if form.icon_ref else None, "?", "#6d28d9", "#ebe1ff") }}</span>
+        {{ t("Collection") }}
+      </label>
+      <label class="icon-choice">
+        <input type="radio" name="icon_kind" value="favicon"{% if form.icon_kind == "favicon" %} checked{% endif %}{% if not form.favicon %} disabled{% endif %}>
+        <span data-choice="favicon">{{ icon(form.favicon, "F", "#4b4066", "#f4f1fb") }}</span>
+        {{ t("Favicon") }}
+      </label>
+      <label class="icon-choice">
+        <input type="radio" name="icon_kind" value="letter"{% if form.icon_kind == "letter" %} checked{% endif %}>
+        <span data-choice="letter">{{ icon(None, "A", "#6d28d9", "#ebe1ff") }}</span>
+        {{ t("Letters") }}
+      </label>
+    </div>
+  </fieldset>
+  <label>{{ t("Name in the icon collection") }}
+    <input type="text" name="icon_ref" value="{{ form.icon_ref }}" maxlength="100" pattern="[a-z0-9][a-z0-9\-]*" placeholder="grafana" data-field="icon">
+  </label>
+  <p class="hint">{{ t("Names as on dashboardicons.com, e.g. proxmox or home-assistant.") }}</p>
+  <div class="buttons">
+    <button class="btn primary" type="submit">{{ t("Save tile") if form.tile_id else t("Create tile") }}</button>
+    <a class="btn" href="{{ '/?edit=1' if form.tile_id or not form.service_id else '/discovered' }}">{{ t("Cancel") }}</a>
+  </div>
+</form>

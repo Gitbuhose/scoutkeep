@@ -1,0 +1,6 @@
+id: homepage
+name: Homepage
+icon: homepage
+category: Tools
+match:
+  - title: "^Homepage$"

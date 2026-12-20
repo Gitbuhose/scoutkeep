@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Tile") }} · ScoutKeep{% endblock %}
+{% block content %}
+<div class="narrow">
+  {% if error %}<p class="alert" role="alert">{{ t(error) }}</p>{% endif %}
+  {% include "_tile_form.html" %}
+</div>
+{% endblock %}

@@ -1,0 +1,9 @@
+id: pi-hole
+name: Pi-hole
+icon: pi-hole
+category: Network
+match:
+  - title: "Pi-hole"
+probe:
+  - path: /admin/
+    body: "Pi-hole"

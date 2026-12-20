@@ -1,0 +1,1 @@
+<span id="awake"{% if oob %} hx-swap-oob="true"{% endif %}>{% if data.total %} · {{ t("{n} of {total} services are awake", n=data.online, total=data.total) }}{% endif %}</span>

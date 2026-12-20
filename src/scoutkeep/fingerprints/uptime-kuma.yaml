@@ -1,0 +1,6 @@
+id: uptime-kuma
+name: Uptime Kuma
+icon: uptime-kuma
+category: Monitoring
+match:
+  - title: "Uptime Kuma"

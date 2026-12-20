@@ -1,0 +1,10 @@
+id: home-assistant
+name: Home Assistant
+icon: home-assistant
+category: Smart home
+match:
+  - title: "^Home Assistant$"
+  - body: "<home-assistant|home-assistant-main"
+probe:
+  - path: /manifest.json
+    body: '"Home Assistant"'

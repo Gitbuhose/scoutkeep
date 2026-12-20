@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}{{ t("Newly discovered") }} · ScoutKeep{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>{{ t("Look what ScoutKeep has found") }}</h1>
+  <p>{% if last_scan %}{{ t("These services turned up on the round at {time}.", time=f.when(last_scan.finished_at)) }} {% endif %}{{ t("Nothing lands on the dashboard without you.") }}</p>
+</section>
+
+{% if error %}<p class="alert" role="alert">{{ t(error) }}</p>{% endif %}
+
+<div class="toolbar">
+  <nav class="tabs" aria-label="{{ t('Lists') }}">
+    <a href="/discovered?tab=new"{% if tab == "new" %} aria-current="page"{% endif %}>{{ t("New") }} · {{ counts.new }}</a>
+    <a href="/discovered?tab=later"{% if tab == "later" %} aria-current="page"{% endif %}>{{ t("Later") }} · {{ counts.later }}</a>
+    <a href="/discovered?tab=ignored"{% if tab == "ignored" %} aria-current="page"{% endif %}>{{ t("Hidden") }} · {{ counts.ignored }}</a>
+  </nav>
+  <span class="grow"></span>
+  <a class="btn white" href="/tiles/new">{{ t("+ Add a tile yourself") }}</a>
+</div>
+
+<div class="split">
+  <div class="cards">
+    {% for it in items %}
+    <article class="card{% if form and form.service_id == it.id %} selected{% endif %}" id="svc-{{ it.id }}">
+      <div class="find">
+        {{ icon(it.card_icon, it.initials, it.color, "#f4f1fb") }}
+        <div class="body">
+          <div class="head">
+            <h2>{{ it.name }}</h2>
+            <span class="chip{% if it.known %} known{% endif %}">{{ t("recognised") if it.known else t("unknown") }}</span>
+          </div>
+          <p class="how">{{ it.how }}</p>
+          <div class="facts">
+            <a href="{{ it.url }}" target="_blank" rel="noopener">{{ it.address }}</a>
+            {% if it.title %}<span>„{{ it.title }}“</span>{% endif %}
+            {% if it.server %}<span>{{ t("Server: {server}", server=it.server) }}</span>{% endif %}
+            <span class="dim">{{ t("seen {when}", when=it.seen) }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        {% if tab != "ignored" %}
+        <a class="btn primary" href="/discovered?tab={{ tab }}&accept={{ it.id }}" hx-get="/discovered/{{ it.id }}/accept" hx-target="#side" hx-swap="innerHTML" data-select-card>{{ t("To the dashboard …") }}</a>
+        {% endif %}
+        {% if tab == "new" %}
+        <form class="inline" method="post" action="/discovered/{{ it.id }}/state">
+          <input type="hidden" name="state" value="later"><input type="hidden" name="tab" value="{{ tab }}">
+          <button class="btn" type="submit">{{ t("Later") }}</button>
+        </form>
+        {% endif %}
+        {% if tab != "ignored" %}
+        <form class="inline" method="post" action="/discovered/{{ it.id }}/state">
+          <input type="hidden" name="state" value="ignored"><input type="hidden" name="tab" value="{{ tab }}">
+          <button class="btn ghost" type="submit">{{ t("Don't show again") }}</button>
+        </form>
+        {% else %}
+        <form class="inline" method="post" action="/discovered/{{ it.id }}/state">
+          <input type="hidden" name="state" value="new"><input type="hidden" name="tab" value="{{ tab }}">
+          <button class="btn" type="submit">{{ t("Suggest it again") }}</button>
+        </form>
+        {% endif %}
+      </div>
+    </article>
+    {% else %}
+    <div class="empty">{{ t("All done. Nothing is waiting for you here.") }}</div>
+    {% endfor %}
+  </div>
+
+  <aside id="side">
+    {% if form %}
+    {% include "_tile_form.html" %}
+    {% else %}
+    <div class="info">
+      <h2>{{ t("How does ScoutKeep find these?") }}</h2>
+      <p>{{ t("It knocks on the usual ports in the server network and reads the title, favicon and server name of web pages.") }}</p>
+      <p>{{ t("It recognises known services by their fingerprint. Unknown ones show up as “Web service on IP:port”.") }}</p>
+      <p>{{ t("What you no longer want to see stays away in later scans too.") }}</p>
+    </div>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

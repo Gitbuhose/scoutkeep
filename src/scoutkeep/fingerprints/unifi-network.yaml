@@ -1,0 +1,6 @@
+id: unifi-network
+name: UniFi Network
+icon: unifi
+category: Network
+match:
+  - title: "UniFi"

@@ -1,19 +1,39 @@
-"""The web UI and its JSON endpoints."""
+"""The web UI. Reads and writes the database; it never scans (that is the worker's job).
+
+Pages: dashboard (/), Newly discovered (/discovered), Scans (/scans), login. Plain forms with
+redirects; htmx loads the accept form beside the cards and refreshes parts of a page when the
+server-sent events stream (/events) says that something changed.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
+import re
+import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+import httpx
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+from starlette.concurrency import run_in_threadpool
 
-from .. import __version__, db
-from ..models import WorkerHeartbeat
+from .. import __version__, auth, db, discovery
+from ..config import get_settings
+from ..models import AdminUser, Category, ScanRun, Service, Tile, WorkerHeartbeat, utcnow
+from ..scanner import fingerprints as fpmod
+from ..scanner.core import host_key
+from ..scanner.targets import RangeError, parse, parse_ports
+from ..settings import Exclusion, ScanRange, load_scan, save_scan
+from .fmt import Fmt, color, initials
 from .i18n import pick_lang, translator
 
 HERE = Path(__file__).parent
@@ -21,6 +41,21 @@ templates = Jinja2Templates(directory=HERE / "templates")
 
 # The worker beats every 15 s; after this long without a beat it counts as not running.
 WORKER_STALE = timedelta(seconds=60)
+STATES = ("new", "later", "ignored")
+ICON_KINDS = ("lib", "favicon", "letter")
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
+SAFE_IMAGE_HEADERS = {
+    # An SVG opened directly must not run scripts; images in <img> never do.
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "x-content-type-options": "nosniff",
+}
+EVENTS_POLL = 2.0
+EVENTS_KEEPALIVE = 15.0
+
+
+class Redirect(Exception):
+    def __init__(self, url: str):
+        self.url = url
 
 
 def worker_status() -> dict:
@@ -32,7 +67,192 @@ def worker_status() -> dict:
     return {"running": now - row.seen_at < WORKER_STALE, "seen_at": row.seen_at, "version": row.version}
 
 
-def create_app(migrate: bool = True) -> FastAPI:
+# --- view models --------------------------------------------------------------------------------
+
+
+def category_name(t, name: str | None) -> str:
+    """Suggested categories of the shipped fingerprints are English; offer them translated."""
+    return t(name) if name else t("Tools")
+
+
+def tile_view(tile: Tile, cat_index: int, f: Fmt) -> dict:
+    col, tint = color(cat_index)
+    icon = None
+    if tile.icon_kind == "lib" and tile.icon_ref and get_settings().icon_url:
+        icon = f"/icons/lib/{tile.icon_ref}"
+    elif tile.icon_kind == "favicon" and tile.service_id and tile.service and tile.service.favicon:
+        icon = f"/icons/service/{tile.service_id}"
+    if tile.online is True:
+        status = f.t("awake")
+    elif tile.online is False:
+        status = f.t("asleep {ago}", ago=f.ago(tile.last_seen)) if tile.last_seen else f.t("not reachable")
+    else:
+        status = f.t("not checked yet")
+    title = tile.url
+    if tile.latency_ms is not None and tile.online:
+        title += f" · {f.num(tile.latency_ms, 0)} ms"
+    return {
+        "id": tile.id,
+        "name": tile.name,
+        "url": tile.url,
+        "icon": icon,
+        "initials": initials(tile.name),
+        "color": col,
+        "tint": tint,
+        "online": tile.online,
+        "status": status,
+        "title": title,
+    }
+
+
+def dashboard_data(s: Session, f: Fmt) -> dict:
+    cats = list(
+        s.scalars(
+            select(Category)
+            .options(selectinload(Category.tiles).selectinload(Tile.service))
+            .order_by(Category.position, Category.id)
+        )
+    )
+    views = []
+    online = total = 0
+    for i, cat in enumerate(cats):
+        tiles = [tile_view(t, i, f) for t in cat.tiles]
+        col, tint = color(i)
+        views.append({"id": cat.id, "name": cat.name, "color": col, "tint": tint, "tiles": tiles})
+        total += len(tiles)
+        online += sum(1 for t in tiles if t["online"])
+    return {"categories": views, "online": online, "total": total}
+
+
+def new_services(s: Session) -> list[Service]:
+    """Suggestions, without a start page that only redirects to another found service on the same host."""
+    all_services = list(s.scalars(select(Service)))
+    known = {(svc.host, svc.port) for svc in all_services}
+    out = []
+    for svc in all_services:
+        if svc.redirect:
+            u = urlsplit(svc.redirect)
+            try:
+                port = u.port or {"http": 80, "https": 443}.get(u.scheme)
+            except ValueError:
+                port = None
+            if u.hostname == svc.host and port != svc.port and (svc.host, port) in known:
+                continue
+        out.append(svc)
+    return out
+
+
+def service_view(svc: Service, fps: dict[str, fpmod.Fingerprint], f: Fmt, index: int) -> dict:
+    fp = fps.get(svc.fingerprint or "")
+    known = fp is not None
+    if known:
+        name = fp.name
+    elif svc.scheme:
+        name = f.t("Web service on {address}", address=svc.address)
+    else:
+        name = f.t("Service on {address}", address=svc.address)
+    reason = svc.match_reason or ""
+    if not known:
+        how = (
+            f.t("ScoutKeep does not know this one yet. It read the title and favicon anyway.")
+            if svc.scheme
+            else f.t("The port is open, but it does not answer HTTP.")
+        )
+    elif reason == "title":
+        how = f.t("Recognised by its fingerprint: the page title.")
+    elif reason == "server":
+        how = f.t("Recognised by its fingerprint: the server names itself.")
+    elif reason == "body":
+        how = f.t("Recognised by its fingerprint: the content of the page.")
+    elif reason.startswith("path:"):
+        how = f.t("Recognised by its fingerprint: {path} answers like it.", path=reason[5:])
+    else:
+        how = f.t("Recognised by its fingerprint: a header.")
+    col = color(index)[0] if known else color(None)[0]
+    return {
+        "id": svc.id,
+        "name": name,
+        "known": known,
+        "how": how,
+        "address": svc.address,
+        "url": svc.url,
+        "title": svc.title,
+        "server": svc.server,
+        "seen": f.when(svc.last_seen),
+        "state": svc.state,
+        "initials": initials(fp.name) if fp else "?",
+        "color": col,
+        "favicon": f"/icons/service/{svc.id}" if svc.favicon else None,
+        "icon_slug": fp.icon if fp else None,
+        "card_icon": (
+            f"/icons/lib/{fp.icon}"
+            if fp and fp.icon and get_settings().icon_url
+            else (f"/icons/service/{svc.id}" if svc.favicon else None)
+        ),
+        "category": category_name(f.t, fp.category if fp else None),
+        "suggested_name": fp.name if fp else (svc.title or svc.address),
+    }
+
+
+def fingerprints() -> dict[str, fpmod.Fingerprint]:
+    return fpmod.by_id(fpmod.load(fpmod.SHIPPED, get_settings().data_dir / "fingerprints"))
+
+
+def scan_view(s: Session, f: Fmt) -> dict:
+    cfg = load_scan(s)
+    active = discovery.active_run(s)
+    last = s.scalars(
+        select(ScanRun)
+        .where(ScanRun.kind == "full", ScanRun.status.in_(("done", "cancelled", "failed")))
+        .order_by(ScanRun.id.desc())
+    ).first()
+    history = list(
+        s.scalars(select(ScanRun).where(ScanRun.kind == "full").order_by(ScanRun.id.desc()).limit(10))
+    )
+    interval = get_settings().scan_interval
+    nxt = None
+    if cfg.ranges and interval > 0:
+        start = discovery.last_scheduled_start(s)
+        nxt = (start + timedelta(seconds=interval)) if start else utcnow()
+    percent = 0
+    if active and active.total:
+        percent = min(100, round(active.done * 100 / active.total))
+    return {
+        "cfg": cfg,
+        "active": active,
+        "last": last,
+        "history": history,
+        "next": nxt,
+        "percent": percent,
+        "worker": worker_status(),
+        "addresses": sum(_count(r.spec) for r in cfg.ranges),
+        "interval": interval,
+        "status_interval": get_settings().status_interval,
+    }
+
+
+def _count(spec: str) -> int:
+    try:
+        return len(parse(spec))
+    except RangeError:
+        return 0
+
+
+def state_token(s: Session) -> str:
+    """Changes whenever something on screen should change; the events stream compares it."""
+    new = s.scalar(select(func.count()).select_from(Service).where(Service.state == "new"))
+    tiles = s.execute(select(Tile.id, Tile.online, Tile.category_id, Tile.position, Tile.name)).all()
+    run = discovery.active_run(s)
+    last = s.scalar(select(func.max(ScanRun.id)).where(ScanRun.kind == "full"))
+    w = worker_status()["running"]
+    raw = repr((new, sorted(tiles), run and (run.id, run.status, run.done), last, w))
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+# --- the app ------------------------------------------------------------------------------------
+
+
+def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if migrate:
@@ -42,21 +262,716 @@ def create_app(migrate: bool = True) -> FastAPI:
     app = FastAPI(title="ScoutKeep", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
-    def render(request: Request, name: str, **ctx: object) -> HTMLResponse:
-        lang = pick_lang(
+    @app.exception_handler(Redirect)
+    async def _redirect(_request: Request, exc: Redirect) -> RedirectResponse:
+        return RedirectResponse(exc.url, status_code=303)
+
+    @app.middleware("http")
+    async def same_origin(request: Request, call_next):
+        """Forms only from our own pages: a POST with a foreign Origin is refused (CSRF)."""
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            if origin and origin != "null" and urlsplit(origin).netloc != request.headers.get("host"):
+                return Response("cross-site request refused", status_code=403)
+        return await call_next(request)
+
+    def lang_of(request: Request) -> str:
+        return pick_lang(
             request.headers.get("accept-language"),
             request.query_params.get("lang") or request.cookies.get("lang"),
         )
+
+    def user_of(request: Request, s: Session) -> AdminUser | None:
+        return auth.read_cookie(s, request.cookies.get(auth.COOKIE))
+
+    def require_admin(request: Request, s: Session) -> AdminUser:
+        user = user_of(request, s)
+        if user is None:
+            if not auth.admin_exists(s):
+                raise Redirect("/setup")
+            nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            raise Redirect(f"/login?next={quote(nxt)}")
+        return user
+
+    def render(request: Request, name: str, s: Session | None = None, **ctx: object) -> HTMLResponse:
+        lang = lang_of(request)
+        f = Fmt(lang)
+        user = ctx.pop("user", None)
+        if user is None and s is not None:
+            user = user_of(request, s)
+        new_count = 0
+        if s is not None and user is not None:
+            new_count = len([x for x in new_services(s) if x.state == "new"])
         resp = templates.TemplateResponse(
-            request, name, {"t": translator(lang), "lang": lang, "version": __version__, **ctx}
+            request,
+            name,
+            {
+                "t": translator(lang),
+                "f": f,
+                "lang": lang,
+                "version": __version__,
+                "user": user,
+                "new_count": new_count,
+                "path": request.url.path,
+                **ctx,
+            },
         )
         if request.query_params.get("lang") == lang:
             resp.set_cookie("lang", lang, max_age=365 * 86400, samesite="lax")
         return resp
 
+    def back(url: str, **params: object) -> RedirectResponse:
+        q = "&".join(f"{k}={quote(str(v))}" for k, v in params.items() if v is not None)
+        return RedirectResponse(url + (("&" if "?" in url else "?") + q if q else ""), status_code=303)
+
+    # --- dashboard --------------------------------------------------------------------------
+
+    def dashboard_context(request: Request, s: Session) -> dict:
+        user = user_of(request, s)
+        if user is None and not get_settings().public_dashboard:
+            require_admin(request, s)
+        f = Fmt(lang_of(request))
+        data = dashboard_data(s, f)
+        news = []
+        if user is not None:
+            fps = fingerprints()
+            pending = [x for x in new_services(s) if x.state == "new"]
+            news = [service_view(x, fps, f, i) for i, x in enumerate(pending)]
+        return {
+            "user": user,
+            "data": data,
+            "news": news,
+            "news_known": [n["name"] for n in news if n["known"]][:3],
+            "editing": bool(user) and request.query_params.get("edit") == "1",
+            "has_ranges": discovery.has_ranges(s),
+        }
+
     @app.get("/", response_class=HTMLResponse)
-    def index(request: Request) -> HTMLResponse:
-        return render(request, "index.html", worker=worker_status())
+    def dashboard(request: Request) -> HTMLResponse:
+        with db.session() as s:
+            return render(request, "dashboard.html", s, **dashboard_context(request, s))
+
+    @app.get("/part/dashboard", response_class=HTMLResponse)
+    def dashboard_part(request: Request) -> HTMLResponse:
+        with db.session() as s:
+            return render(request, "_dashboard_body.html", s, oob=True, **dashboard_context(request, s))
+
+    # --- newly discovered -------------------------------------------------------------------
+
+    def discovered_context(request: Request, s: Session, tab: str) -> dict:
+        user = require_admin(request, s)
+        f = Fmt(lang_of(request))
+        fps = fingerprints()
+        services = [x for x in new_services(s) if x.state in STATES]
+        services.sort(key=lambda x: (host_key(x.host), x.port))
+        services.sort(key=lambda x: x.state_changed_at, reverse=True)  # stable: newest first, then by address
+        counts = {st: sum(1 for x in services if x.state == st) for st in STATES}
+        items = [service_view(x, fps, f, i) for i, x in enumerate(services) if x.state == tab]
+        last_scan = s.scalars(
+            select(ScanRun)
+            .where(ScanRun.kind == "full", ScanRun.status == "done")
+            .order_by(ScanRun.id.desc())
+        ).first()
+        return {"user": user, "tab": tab, "counts": counts, "items": items, "last_scan": last_scan}
+
+    @app.get("/discovered", response_class=HTMLResponse)
+    def discovered(request: Request, tab: str = "new") -> HTMLResponse:
+        tab = tab if tab in STATES else "new"
+        with db.session() as s:
+            ctx = discovered_context(request, s, tab)
+            accept = request.query_params.get("accept")
+            form = None
+            if accept and accept.isdigit():
+                form = accept_form(s, int(accept), Fmt(lang_of(request)))
+            return render(request, "discovered.html", s, form=form, **ctx, **toast_args(request, s))
+
+    def categories(s: Session) -> list[Category]:
+        return list(s.scalars(select(Category).order_by(Category.position, Category.id)))
+
+    def accept_form(s: Session, service_id: int, f: Fmt) -> dict | None:
+        svc = s.get(Service, service_id)
+        if svc is None:
+            return None
+        v = service_view(svc, fingerprints(), f, 0)
+        return {
+            "action": f"/discovered/{svc.id}/accept",
+            "name": v["suggested_name"],
+            "category": v["category"],
+            "url": svc.url,
+            "icon_kind": "lib" if v["icon_slug"] else ("favicon" if v["favicon"] else "letter"),
+            "icon_ref": v["icon_slug"] or "",
+            "favicon": v["favicon"],
+            "categories": [c.name for c in categories(s)],
+            "service_id": svc.id,
+        }
+
+    @app.get("/discovered/{service_id:int}/accept", response_class=HTMLResponse)
+    def accept_get(request: Request, service_id: int) -> HTMLResponse:
+        with db.session() as s:
+            require_admin(request, s)
+            form = accept_form(s, service_id, Fmt(lang_of(request)))
+            if form is None:
+                return Response(status_code=404)
+            if request.headers.get("hx-request"):
+                return render(request, "_tile_form.html", s, form=form)
+            raise Redirect(f"/discovered?accept={service_id}")
+
+    def get_category(s: Session, name: str) -> Category:
+        name = " ".join(name.split())[:64] or translator("en")("Tools")
+        cat = s.scalars(select(Category).where(Category.name == name)).first()
+        if cat is None:
+            pos = s.scalar(select(func.max(Category.position))) or 0
+            cat = Category(name=name, position=pos + 1)
+            s.add(cat)
+            s.flush()
+        return cat
+
+    def clean_tile_form(
+        name: str, url: str, icon_kind: str, icon_ref: str
+    ) -> tuple[str, str, str, str | None]:
+        name = " ".join(name.split())[:100]
+        url = url.strip()[:500]
+        if not name:
+            raise ValueError("Please give the tile a name.")
+        if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc:
+            raise ValueError("The address has to start with http:// or https://.")
+        icon_kind = icon_kind if icon_kind in ICON_KINDS else "letter"
+        ref = icon_ref.strip().lower() or None
+        if icon_kind == "lib" and not (ref and SLUG.match(ref)):
+            icon_kind, ref = "letter", None
+        return name, url, icon_kind, ref
+
+    def append_position(s: Session, cat: Category) -> int:
+        return (s.scalar(select(func.max(Tile.position)).where(Tile.category_id == cat.id)) or 0) + 1
+
+    @app.post("/discovered/{service_id:int}/accept")
+    def accept_post(
+        request: Request,
+        service_id: int,
+        name: str = Form(""),
+        category: str = Form(""),
+        url: str = Form(""),
+        icon_kind: str = Form("letter"),
+        icon_ref: str = Form(""),
+    ):
+        with db.session() as s, s.begin():
+            require_admin(request, s)
+            svc = s.get(Service, service_id)
+            if svc is None:
+                return Response(status_code=404)
+            try:
+                name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
+            except ValueError as e:
+                return back(f"/discovered?accept={service_id}", error=str(e))
+            if svc.tile is None:
+                cat = get_category(s, category)
+                tile = Tile(
+                    name=name,
+                    url=url,
+                    category=cat,
+                    position=append_position(s, cat),
+                    icon_kind=icon_kind,
+                    icon_ref=ref,
+                    service=svc,
+                    online=True,
+                    last_seen=svc.last_seen,
+                    checked_at=svc.last_seen,
+                )
+                s.add(tile)
+            prev = svc.state
+            svc.state, svc.state_changed_at = "accepted", utcnow()
+            return back(
+                "/discovered", tab=prev if prev in STATES else "new", toast="accepted", svc=svc.id, prev=prev
+            )
+
+    @app.post("/discovered/{service_id:int}/state")
+    def set_state(request: Request, service_id: int, state: str = Form(...), tab: str = Form("new")):
+        if state not in STATES:
+            return Response(status_code=400)
+        with db.session() as s, s.begin():
+            require_admin(request, s)
+            svc = s.get(Service, service_id)
+            if svc is None:
+                return Response(status_code=404)
+            prev = svc.state
+            if prev == "accepted" and svc.tile is not None:  # undo of "accept": the tile goes again
+                cat = svc.tile.category
+                s.delete(svc.tile)
+                s.flush()
+                drop_empty(s, cat)
+            svc.state, svc.state_changed_at = state, utcnow()
+            toast = {"later": "later", "ignored": "ignored", "new": "restored"}[state]
+            if prev == "accepted":
+                toast = "undone"
+            return back(
+                "/discovered",
+                tab=tab if tab in STATES else "new",
+                toast=toast,
+                svc=svc.id,
+                prev=prev if prev in STATES and prev != state else None,
+            )
+
+    def toast_args(request: Request, s: Session) -> dict:
+        key = request.query_params.get("toast")
+        sid = request.query_params.get("svc")
+        if not key:
+            return {"toast": None, "error": request.query_params.get("error")}
+        t = translator(lang_of(request))
+        name = ""
+        if sid and sid.isdigit() and (svc := s.get(Service, int(sid))):
+            fp = fingerprints().get(svc.fingerprint or "")
+            name = svc.tile.name if svc.tile else (fp.name if fp else svc.address)
+        texts = {
+            "accepted": t("“{name}” is on the dashboard now.", name=name),
+            "later": t("{name} waits under Later.", name=name),
+            "ignored": t("{name} will not be shown again.", name=name),
+            "restored": t("{name} is back under New.", name=name),
+            "undone": t("{name} is off the dashboard again.", name=name),
+            "saved": t("Saved."),
+            "deleted": t("Tile deleted."),
+            "scan": t("ScoutKeep is having a look."),
+            "cancelled": t("The scan stops."),
+        }
+        prev = request.query_params.get("prev")
+        undo = None
+        if sid and sid.isdigit() and prev in STATES:
+            undo = {"action": f"/discovered/{sid}/state", "state": prev}
+        return {"toast": texts.get(key), "undo": undo, "error": request.query_params.get("error")}
+
+    # --- tiles --------------------------------------------------------------------------------
+
+    def drop_empty(s: Session, cat: Category | None) -> None:
+        if cat is not None and not s.scalars(select(Tile.id).where(Tile.category_id == cat.id)).first():
+            s.delete(cat)
+
+    @app.get("/tiles/new", response_class=HTMLResponse)
+    def tile_new(request: Request) -> HTMLResponse:
+        with db.session() as s:
+            require_admin(request, s)
+            t = translator(lang_of(request))
+            form = {
+                "action": "/tiles",
+                "name": "",
+                "category": t("Tools"),
+                "url": "https://",
+                "icon_kind": "letter",
+                "icon_ref": "",
+                "favicon": None,
+                "categories": [c.name for c in categories(s)],
+                "service_id": None,
+            }
+            return render(request, "tile_page.html", s, form=form, error=request.query_params.get("error"))
+
+    @app.post("/tiles")
+    def tile_create(
+        request: Request,
+        name: str = Form(""),
+        category: str = Form(""),
+        url: str = Form(""),
+        icon_kind: str = Form("letter"),
+        icon_ref: str = Form(""),
+    ):
+        with db.session() as s, s.begin():
+            require_admin(request, s)
+            try:
+                name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
+            except ValueError as e:
+                return back("/tiles/new", error=str(e))
+            if icon_kind == "favicon":
+                icon_kind = "letter"
+            cat = get_category(s, category)
+            tile = Tile(
+                name=name,
+                url=url,
+                category=cat,
+                position=append_position(s, cat),
+                icon_kind=icon_kind,
+                icon_ref=ref,
+            )
+            s.add(tile)
+            s.flush()
+            # an address the scanner already knows: link it, so the suggestion goes away
+            target = discovery.tile_target(tile)
+            if target:
+                svc = s.scalars(
+                    select(Service).where(Service.host == target[0], Service.port == target[1])
+                ).first()
+                if svc is not None and svc.tile is None:
+                    tile.service, svc.state, svc.state_changed_at = svc, "accepted", utcnow()
+        return back("/?edit=1")
+
+    @app.get("/tiles/{tile_id:int}/edit", response_class=HTMLResponse)
+    def tile_edit(request: Request, tile_id: int) -> HTMLResponse:
+        with db.session() as s:
+            require_admin(request, s)
+            tile = s.get(Tile, tile_id)
+            if tile is None:
+                return Response(status_code=404)
+            form = {
+                "action": f"/tiles/{tile.id}",
+                "name": tile.name,
+                "category": tile.category.name,
+                "url": tile.url,
+                "icon_kind": tile.icon_kind,
+                "icon_ref": tile.icon_ref or "",
+                "favicon": f"/icons/service/{tile.service_id}"
+                if tile.service and tile.service.favicon
+                else None,
+                "categories": [c.name for c in categories(s)],
+                "service_id": tile.service_id,
+                "tile_id": tile.id,
+            }
+            return render(request, "tile_page.html", s, form=form, error=request.query_params.get("error"))
+
+    @app.post("/tiles/{tile_id:int}")
+    def tile_update(
+        request: Request,
+        tile_id: int,
+        name: str = Form(""),
+        category: str = Form(""),
+        url: str = Form(""),
+        icon_kind: str = Form("letter"),
+        icon_ref: str = Form(""),
+    ):
+        with db.session() as s, s.begin():
+            require_admin(request, s)
+            tile = s.get(Tile, tile_id)
+            if tile is None:
+                return Response(status_code=404)
+            try:
+                name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
+            except ValueError as e:
+                return back(f"/tiles/{tile_id:int}/edit", error=str(e))
+            if icon_kind == "favicon" and not (tile.service and tile.service.favicon):
+                icon_kind = "letter"
+            old_cat = tile.category
+            tile.name, tile.url, tile.icon_kind, tile.icon_ref = name, url, icon_kind, ref
+            cat = get_category(s, category)
+            if cat.id != old_cat.id:
+                tile.category, tile.position = cat, append_position(s, cat)
+                s.flush()
+                drop_empty(s, old_cat)
+        return back("/?edit=1")
+
+    @app.post("/tiles/{tile_id:int}/delete")
+    def tile_delete(request: Request, tile_id: int):
+        with db.session() as s, s.begin():
+            require_admin(request, s)
+            tile = s.get(Tile, tile_id)
+            if tile is None:
+                return Response(status_code=404)
+            cat, svc = tile.category, tile.service
+            if svc is not None:  # back to the suggestions, under "Later"
+                svc.state, svc.state_changed_at = "later", utcnow()
+            s.delete(tile)
+            s.flush()
+            drop_empty(s, cat)
+        return back("/?edit=1")
+
+    @app.post("/tiles/order")
+    async def tile_order(request: Request):
+        """{"categories": [{"id": 3, "tiles": [5, 2]}, ...]} from drag and drop."""
+        try:
+            body = await request.json()
+            wanted = [(int(c["id"]), [int(t) for t in c["tiles"]]) for c in body["categories"]]
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse({"ok": False}, status_code=400)
+
+        def save() -> Response:
+            with db.session() as s, s.begin():
+                if user_of(request, s) is None:
+                    return JSONResponse({"ok": False}, status_code=403)
+                cats = {c.id: c for c in s.scalars(select(Category))}
+                tiles = {t.id: t for t in s.scalars(select(Tile))}
+                for cpos, (cid, tids) in enumerate(wanted):
+                    cat = cats.get(cid)
+                    if cat is None:
+                        continue
+                    cat.position = cpos
+                    for tpos, tid in enumerate(tids):
+                        if tid in tiles:
+                            tiles[tid].category_id, tiles[tid].position = cid, tpos
+                s.flush()
+                for cat in cats.values():
+                    drop_empty(s, cat)
+            return JSONResponse({"ok": True})
+
+        return await run_in_threadpool(save)
+
+    @app.post("/categories/{cat_id:int}")
+    def category_rename(request: Request, cat_id: int, name: str = Form("")):
+        with db.session() as s, s.begin():
+            require_admin(request, s)
+            cat = s.get(Category, cat_id)
+            name = " ".join(name.split())[:64]
+            if (
+                cat is not None
+                and name
+                and not s.scalars(select(Category).where(Category.name == name)).first()
+            ):
+                cat.name = name
+        return back("/?edit=1")
+
+    # --- scans --------------------------------------------------------------------------------
+
+    @app.get("/scans", response_class=HTMLResponse)
+    def scans(request: Request) -> HTMLResponse:
+        with db.session() as s:
+            user = require_admin(request, s)
+            return render(
+                request,
+                "scans.html",
+                s,
+                user=user,
+                scan=scan_view(s, Fmt(lang_of(request))),
+                **toast_args(request, s),
+            )
+
+    @app.get("/part/scan-status", response_class=HTMLResponse)
+    def scan_status_part(request: Request) -> HTMLResponse:
+        with db.session() as s:
+            user = require_admin(request, s)
+            return render(
+                request, "_scan_status.html", s, user=user, scan=scan_view(s, Fmt(lang_of(request)))
+            )
+
+    @app.post("/scans/start")
+    def scan_start(request: Request):
+        with db.session() as s, s.begin():
+            require_admin(request, s)
+            if not discovery.has_ranges(s):
+                return back("/scans", error="Add a scan range first.")
+            discovery.request_scan(s, trigger="manual")
+        return back("/scans", toast="scan")
+
+    @app.post("/scans/cancel")
+    def scan_cancel(request: Request):
+        with db.session() as s, s.begin():
+            require_admin(request, s)
+            discovery.cancel_scan(s)
+        return back("/scans", toast="cancelled")
+
+    def edit_scan(request: Request, change) -> Response:
+        with db.session() as s, s.begin():
+            require_admin(request, s)
+            cfg = load_scan(s)
+            try:
+                change(cfg)
+            except (RangeError, ValueError) as e:
+                return back("/scans", error=str(e))
+            save_scan(s, cfg)
+        return back("/scans", toast="saved")
+
+    @app.post("/scans/ranges")
+    def range_add(request: Request, name: str = Form(""), spec: str = Form("")):
+        def change(cfg):
+            parse(spec)  # raises RangeError with a readable message
+            cfg.ranges.append(ScanRange(name=" ".join(name.split())[:64] or spec.strip(), spec=spec.strip()))
+
+        return edit_scan(request, change)
+
+    @app.post("/scans/ranges/{index:int}/delete")
+    def range_delete(request: Request, index: int):
+        def change(cfg):
+            if 0 <= index < len(cfg.ranges):
+                del cfg.ranges[index]
+
+        return edit_scan(request, change)
+
+    @app.post("/scans/exclusions")
+    def exclusion_add(request: Request, address: str = Form(""), note: str = Form("")):
+        def change(cfg):
+            parse(address)
+            cfg.exclusions.append(Exclusion(address=address.strip(), note=" ".join(note.split())[:64]))
+
+        return edit_scan(request, change)
+
+    @app.post("/scans/exclusions/{index:int}/delete")
+    def exclusion_delete(request: Request, index: int):
+        def change(cfg):
+            if 0 <= index < len(cfg.exclusions):
+                del cfg.exclusions[index]
+
+        return edit_scan(request, change)
+
+    @app.post("/scans/ports")
+    def ports_set(request: Request, ports: str = Form("")):
+        def change(cfg):
+            got = parse_ports(ports)
+            if not got:
+                raise ValueError("At least one port is needed.")
+            if len(got) > 200:
+                raise ValueError("At most 200 ports.")
+            cfg.ports = got
+
+        return edit_scan(request, change)
+
+    @app.post("/scans/speed")
+    def speed_set(
+        request: Request, concurrency: int = Form(64), rate: int = Form(200), timeout: float = Form(1.0)
+    ):
+        def change(cfg):
+            cfg.concurrency = max(1, min(concurrency, 1024))
+            cfg.rate = max(1, min(rate, 10000))
+            cfg.timeout = max(0.2, min(timeout, 10.0))
+
+        return edit_scan(request, change)
+
+    # --- login --------------------------------------------------------------------------------
+
+    def safe_next(nxt: str | None) -> str:
+        return nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else "/"
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, next: str = "/") -> HTMLResponse:
+        with db.session() as s:
+            if not auth.admin_exists(s):
+                raise Redirect("/setup")
+            return render(request, "login.html", s, next=safe_next(next), error=None)
+
+    @app.post("/login")
+    async def login(
+        request: Request, name: str = Form("admin"), password: str = Form(""), next: str = Form("/")
+    ):
+        def check():
+            with db.session() as s, s.begin():
+                user = auth.authenticate(s, name.strip(), password)
+                return auth.make_cookie(s, user) if user else None
+
+        cookie = await run_in_threadpool(check)
+        if cookie is None:
+            await asyncio.sleep(1)  # slows down guessing
+            with db.session() as s:
+                return render(request, "login.html", s, next=safe_next(next), error="wrong")
+        resp = RedirectResponse(safe_next(next), status_code=303)
+        resp.set_cookie(
+            auth.COOKIE,
+            cookie,
+            max_age=auth.SESSION_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+        )
+        return resp
+
+    @app.post("/logout")
+    def logout() -> RedirectResponse:
+        resp = RedirectResponse("/", status_code=303)
+        resp.delete_cookie(auth.COOKIE)
+        return resp
+
+    @app.get("/setup", response_class=HTMLResponse)
+    def setup_page(request: Request) -> HTMLResponse:
+        with db.session() as s:
+            if auth.admin_exists(s):
+                raise Redirect("/login")
+            return render(request, "setup.html", s, error=None)
+
+    @app.post("/setup")
+    def setup(request: Request, password: str = Form(""), password2: str = Form("")):
+        with db.session() as s, s.begin():
+            if auth.admin_exists(s):
+                raise Redirect("/login")
+            if password != password2:
+                return render(request, "setup.html", s, error="differ")
+            try:
+                user = auth.set_password(s, password)
+            except ValueError:
+                return render(request, "setup.html", s, error="short")
+            cookie = auth.make_cookie(s, user)
+        resp = RedirectResponse("/scans", status_code=303)
+        resp.set_cookie(auth.COOKIE, cookie, max_age=auth.SESSION_SECONDS, httponly=True, samesite="lax")
+        return resp
+
+    # --- icons ----------------------------------------------------------------------------------
+
+    @app.get("/icons/service/{service_id:int}")
+    def service_icon(service_id: int) -> Response:
+        with db.session() as s:
+            svc = s.get(Service, service_id)
+            if svc is None or not svc.favicon or not (svc.favicon_type or "").startswith("image/"):
+                return Response(status_code=404)
+            return Response(
+                svc.favicon,
+                media_type=svc.favicon_type,
+                headers={**SAFE_IMAGE_HEADERS, "cache-control": "max-age=3600"},
+            )
+
+    icon_misses: dict[str, float] = {}
+
+    @app.get("/icons/lib/{slug}")
+    async def library_icon(slug: str) -> Response:
+        """An icon of the dashboard-icons collection, fetched once and kept in data_dir/icons."""
+        base = get_settings().icon_url.rstrip("/")
+        if not SLUG.match(slug) or not base:
+            return Response(status_code=404)
+        folder = get_settings().data_dir / "icons"
+        for ext, mime in (("svg", "image/svg+xml"), ("png", "image/png")):
+            path = folder / f"{slug}.{ext}"
+            if path.is_file():
+                return Response(
+                    path.read_bytes(),
+                    media_type=mime,
+                    headers={**SAFE_IMAGE_HEADERS, "cache-control": "max-age=86400"},
+                )
+        if time.time() - icon_misses.get(slug, 0) < 3600:  # do not ask the CDN on every page view
+            return Response(status_code=404)
+        async with httpx.AsyncClient(timeout=5, follow_redirects=True) as client:
+            for ext in ("svg", "png"):
+                try:
+                    r = await client.get(f"{base}/{ext}/{slug}.{ext}")
+                except httpx.HTTPError:
+                    break
+                ok = r.status_code == 200 and len(r.content) < 512 * 1024
+                if ok and (
+                    ext == "png"
+                    and r.content.startswith(b"\x89PNG")
+                    or ext == "svg"
+                    and b"<svg" in r.content[:2048]
+                ):
+                    folder.mkdir(parents=True, exist_ok=True)
+                    tmp = folder / f".{slug}.{ext}.tmp"
+                    tmp.write_bytes(r.content)
+                    tmp.replace(folder / f"{slug}.{ext}")
+                    return Response(
+                        r.content,
+                        media_type="image/svg+xml" if ext == "svg" else "image/png",
+                        headers={**SAFE_IMAGE_HEADERS, "cache-control": "max-age=86400"},
+                    )
+        icon_misses[slug] = time.time()
+        return Response(status_code=404)
+
+    # --- events and health ------------------------------------------------------------------
+
+    @app.get("/events")
+    async def events(request: Request) -> StreamingResponse:
+        def token() -> str:
+            with db.session() as s:
+                return state_token(s)
+
+        async def stream():
+            last, quiet, sent = None, 0.0, 0
+            yield "retry: 5000\n\n"
+            while True:
+                if await request.is_disconnected():
+                    return
+                tok = await run_in_threadpool(token)
+                if tok != last:
+                    yield f"event: changed\ndata: {json.dumps(tok)}\n\n"
+                    last, quiet, sent = tok, 0.0, sent + 1
+                    if events_limit is not None and sent >= events_limit:
+                        return
+                elif quiet >= EVENTS_KEEPALIVE:
+                    yield ": keepalive\n\n"
+                    quiet = 0.0
+                await asyncio.sleep(EVENTS_POLL)
+                quiet += EVENTS_POLL
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
+        )
 
     @app.get("/healthz")
     def healthz() -> JSONResponse:

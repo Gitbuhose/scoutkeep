@@ -32,6 +32,15 @@ class Settings(BaseSettings):
     scan_interval: int = 3600
     status_interval: int = 60
 
+    # Dashboard readable without login (ScoutKeep runs internally). Everything else needs the admin.
+    public_dashboard: bool = True
+    # Time zone for times in the UI, e.g. Europe/Berlin. Empty: the system's (in Docker: UTC).
+    timezone: str = ""
+    # Where library icons come from: the homarr-labs/dashboard-icons collection, <icon_url>/svg/<slug>.svg
+    # or else <icon_url>/png/<slug>.png. The web process fetches each icon once and keeps it in
+    # data_dir/icons. Empty turns library icons off (favicon or letter instead).
+    icon_url: str = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons"
+
     log_level: str = "INFO"
 
     @field_validator("log_level")

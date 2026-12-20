@@ -1,0 +1,6 @@
+id: node-red
+name: Node-RED
+icon: node-red
+category: Smart home
+match:
+  - title: "^Node-RED"

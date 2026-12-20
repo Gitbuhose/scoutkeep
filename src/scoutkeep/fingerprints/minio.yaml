@@ -1,0 +1,7 @@
+id: minio
+name: MinIO
+icon: minio
+category: Storage
+match:
+  - server: "MinIO"
+  - title: "MinIO Console"

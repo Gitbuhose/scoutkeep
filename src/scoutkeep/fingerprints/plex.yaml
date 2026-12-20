@@ -1,0 +1,10 @@
+id: plex
+name: Plex
+icon: plex
+category: Media
+match:
+  - title: "^Plex"
+  - header: {x-plex-protocol: "."}
+probe:
+  - path: /identity
+    body: "MediaContainer"

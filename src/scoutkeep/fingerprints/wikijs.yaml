@@ -1,0 +1,7 @@
+id: wikijs
+name: Wiki.js
+icon: wikijs
+category: Documents
+match:
+  - body: "Wiki\\.js"
+  - body: "wikijs"

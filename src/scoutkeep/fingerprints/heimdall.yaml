@@ -1,0 +1,6 @@
+id: heimdall
+name: Heimdall
+icon: heimdall
+category: Tools
+match:
+  - title: "^Heimdall"

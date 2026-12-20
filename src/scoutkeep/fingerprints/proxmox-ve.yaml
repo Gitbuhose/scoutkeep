@@ -1,0 +1,7 @@
+id: proxmox-ve
+name: Proxmox VE
+icon: proxmox
+category: Infrastructure
+match:
+  - title: "Proxmox Virtual Environment"
+  - body: "pve-manager|PVE\\.UIOptions"

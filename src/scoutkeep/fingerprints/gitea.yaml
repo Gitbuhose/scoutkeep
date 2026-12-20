@@ -1,0 +1,7 @@
+id: gitea
+name: Gitea
+icon: gitea
+category: Development
+match:
+  - title: "Gitea"
+  - body: "gitea"

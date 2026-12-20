@@ -1,0 +1,10 @@
+id: grafana
+name: Grafana
+icon: grafana
+category: Monitoring
+match:
+  - title: "^Grafana$"
+  - body: "grafana-app"
+probe:
+  - path: /api/health
+    body: '"database"'

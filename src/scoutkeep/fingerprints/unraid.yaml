@@ -1,0 +1,7 @@
+id: unraid
+name: Unraid
+icon: unraid
+category: Storage
+match:
+  - title: "Unraid"
+  - body: "unraid"

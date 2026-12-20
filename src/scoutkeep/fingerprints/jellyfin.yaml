@@ -1,0 +1,9 @@
+id: jellyfin
+name: Jellyfin
+icon: jellyfin
+category: Media
+match:
+  - title: "^Jellyfin$"
+probe:
+  - path: /System/Info/Public
+    body: '"ProductName" *: *"Jellyfin Server"'

@@ -19,6 +19,7 @@ def main() -> None:
         port=s.web_port,
         log_level=s.log_level.lower(),
         proxy_headers=True,
+        timeout_graceful_shutdown=5,  # open event streams would otherwise hold up a restart
     )
 
 

@@ -1,0 +1,7 @@
+id: forgejo
+name: Forgejo
+icon: forgejo
+category: Development
+match:
+  - title: "Forgejo"
+  - body: "forgejo"
