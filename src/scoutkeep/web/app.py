@@ -274,7 +274,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
             # behind a reverse proxy that rewrites Host, X-Forwarded-Host names the outside name
-            hosts = {request.headers.get("host"), request.headers.get("x-forwarded-host")} - {None}
+            fwd = request.headers.get("x-forwarded-host", "").split(",")[0].strip()  # first proxy wins
+            hosts = {request.headers.get("host"), fwd} - {None, ""}
             # "null": a sandboxed frame or a data: page; never one of our own forms
             if origin and (origin == "null" or urlsplit(origin).netloc not in hosts):
                 return Response("cross-site request refused", status_code=403)

@@ -35,7 +35,10 @@ BODY_LIMIT = 256 * 1024
 FAVICON_LIMIT = 60_000  # fits a MySQL BLOB
 MAX_REDIRECTS = 3
 HTTP_CONCURRENCY = 16
-HTTP_DEADLINE = 20.0  # seconds for everything about one open port (pages, favicon, probes)
+# Seconds at most for one open port: the start page (with redirects), the favicon and the probes each
+# get their own deadline, so a device that hangs on probes keeps its title and favicon.
+HTTP_DEADLINE = 20.0
+FAVICON_DEADLINE = 10.0
 MAX_CONCURRENCY = 256  # stays well below the usual limit of 1024 open files
 USER_AGENT = "ScoutKeep (service discovery; self-hosted)"
 
@@ -255,7 +258,8 @@ async def fetch_http(client: httpx.AsyncClient, host: str, port: int) -> HttpInf
             body=_decode(raw, headers.get("content-type", "")),
             redirect=first_redirect,
         )
-        await fetch_favicon(client, info, raw, host)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(fetch_favicon(client, info, raw, host), FAVICON_DEADLINE)
         return info
     return None
 
@@ -301,17 +305,29 @@ async def probe(
 
 
 async def analyse(
-    client: httpx.AsyncClient, tcp: TcpResult, fingerprints: list[Fingerprint], probes: bool = True
+    client: httpx.AsyncClient,
+    tcp: TcpResult,
+    fingerprints: list[Fingerprint],
+    probes: bool = True,
+    deadline: float | None = None,
 ) -> Finding:
+    deadline = deadline or HTTP_DEADLINE
     finding = Finding(tcp.host, tcp.port, tcp.latency_ms)
-    info = await fetch_http(client, tcp.host, tcp.port)
+    try:
+        info = await asyncio.wait_for(fetch_http(client, tcp.host, tcp.port), deadline)
+    except TimeoutError:  # e.g. a device that drips its page byte by byte
+        log.info("%s:%s: no complete page within %s s", tcp.host, tcp.port, deadline)
+        return finding
     finding.http = info
     if info is None:
         return finding
     hit = match_passive(fingerprints, info.title, info.headers, info.body)
     if hit is None and probes:
         base = f"{info.scheme}://{tcp.host}:{tcp.port}/"
-        hit = await probe(client, fingerprints, base)
+        try:
+            hit = await asyncio.wait_for(probe(client, fingerprints, base), deadline)
+        except TimeoutError:
+            log.info("%s:%s: probes took longer than %s s", tcp.host, tcp.port, deadline)
     if hit:
         finding.fingerprint, finding.reason = hit
     info.body = ""  # matched; do not keep up to 256 KiB per service until the scan ends
@@ -382,12 +398,10 @@ async def scan(
                             return Finding(t.host, t.port, t.latency_ms)
                         await limiter.wait()
                         try:
-                            return await asyncio.wait_for(analyse(client, t, fingerprints), HTTP_DEADLINE)
-                        except TimeoutError:  # e.g. a device that drips its page byte by byte
-                            log.info(
-                                "%s:%s took longer than %s s, HTTP skipped", t.host, t.port, HTTP_DEADLINE
+                            # the start page may take two attempts (HTTP and HTTPS) with slow timeouts
+                            return await analyse(
+                                client, t, fingerprints, deadline=max(HTTP_DEADLINE, timeout * 8)
                             )
-                            return Finding(t.host, t.port, t.latency_ms)
                         except Exception:  # one odd service must not end the scan
                             log.exception("analysing %s:%s failed", t.host, t.port)
                             return Finding(t.host, t.port, t.latency_ms)

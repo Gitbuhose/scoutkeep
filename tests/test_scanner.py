@@ -195,5 +195,34 @@ def test_slow_dripping_service_does_not_hold_the_scan(monkeypatch, http_server):
     monkeypatch.setattr(core, "fetch_http", slow)
     port = http_server({"/": (200, {}, b"x")})
     start = time.monotonic()
-    result = run(["127.0.0.1"], [port], FPS, rate=0)
+    result = run(["127.0.0.1"], [port], FPS, rate=0, timeout=0.03)
     assert time.monotonic() - start < 2 and result.findings[0].http is None
+
+
+def test_hanging_probes_keep_the_page(monkeypatch, http_server):
+    import scoutkeep.scanner.core as core
+
+    monkeypatch.setattr(core, "HTTP_DEADLINE", 0.3)
+
+    async def hang(*a, **kw):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(core, "probe", hang)
+    port = http_server({"/": (200, {}, page("Login"))})
+    start = time.monotonic()
+    f = run(["127.0.0.1"], [port], FPS, rate=0, timeout=0.03).findings[0]
+    assert time.monotonic() - start < 2
+    assert f.http.title == "Login" and f.fingerprint is None
+
+
+def test_out_of_file_descriptors_fails_the_scan(monkeypatch):
+    import errno
+
+    import pytest
+
+    async def emfile(*a, **kw):
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    monkeypatch.setattr(asyncio, "open_connection", emfile)
+    with pytest.raises(OSError):
+        run(["127.0.0.1"], [80], FPS, rate=0)

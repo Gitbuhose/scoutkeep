@@ -146,7 +146,7 @@ def _status(run_id: int) -> str:
         return s.get(ScanRun, run_id).status
 
 
-def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun:
+def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun | None:
     """Run the queued scan run_id to its end (done, cancelled or failed). stop: the worker is
     shutting down, end the scan early (like a cancel)."""
     with db.session() as s:
@@ -194,12 +194,12 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun:
         _finish(run_id, result, stop)
     except Exception as e:  # never leave the run "running": it would block every later scan
         log.exception("storing the results of scan %s failed", run_id)
-        _set(
-            run_id,
-            status="failed",
-            error=f"storing results: {type(e).__name__}: {e}"[:1000],
-            finished_at=utcnow(),
-        )
+        try:
+            msg = f"storing results: {type(e).__name__}: {e}"[:1000]
+            _set(run_id, status="failed", error=msg, finished_at=utcnow())
+        except Exception:  # the database is really gone: recover() fixes the run at the next start
+            log.exception("marking scan %s failed did not work either", run_id)
+            return None
         return _get(run_id)
     log.info(
         "full scan %s %s in %s s: %s open, %s timed out",

@@ -390,7 +390,7 @@ def test_setup_refuses_a_sandboxed_foreign_page():
 
 
 def test_origin_behind_a_reverse_proxy(admin):
-    h = {"origin": "https://scout.example.com", "x-forwarded-host": "scout.example.com"}
+    h = {"origin": "https://scout.example.com", "x-forwarded-host": "scout.example.com, inner.example.com"}
     assert admin.post("/scans/ports", data={"ports": "80"}, headers=h).status_code == 303
 
 
@@ -409,7 +409,7 @@ def test_icons_and_events_follow_the_login_rule(monkeypatch):
     get_settings.cache_clear()
     sid = None
     with client() as c:
-        sid = add_service(favicon=b"\x89PNG", favicon_type="image/png")
+        sid = add_service(favicon=b"\x89PNG", favicon_type="image/png", state="accepted")  # a tile's
         assert c.get(f"/icons/service/{sid}").status_code == 403
         assert c.get("/icons/lib/grafana").status_code == 403
         assert c.get("/events").status_code == 403
@@ -422,3 +422,21 @@ def test_favicon_of_a_suggestion_needs_login():
         with db.session() as s, s.begin():
             s.get(Service, sid).state = "accepted"
         assert c.get(f"/icons/service/{sid}").status_code == 200
+
+
+def test_dashboard_events_ignore_scan_progress():
+    from scoutkeep import discovery
+    from scoutkeep.web.app import state_token
+
+    with client():
+        pass  # migrates
+    with db.session() as s, s.begin():
+        run = discovery.request_scan(s)
+        run.status = "running"
+    with db.session() as s:
+        dash, scans = state_token(s), state_token(s, progress=True)
+    with db.session() as s, s.begin():
+        s.get(ScanRun, run.id).done = 500
+    with db.session() as s:
+        assert state_token(s) == dash
+        assert state_token(s, progress=True) != scans
