@@ -7,7 +7,8 @@
   function connectEvents() {
     if (!window.EventSource || !document.querySelector("[hx-trigger*='sk-changed']")) return;
     var first = true;
-    var es = new EventSource("/events");
+    var scope = document.getElementById("scan-status") ? "scans" : "dashboard";
+    var es = new EventSource("/events?scope=" + scope);
     es.addEventListener("changed", function () {
       if (first) { first = false; return; } // the first event only says how things are now
       if (document.querySelector(".editing") || document.querySelector("dialog[open]")) return;
@@ -171,9 +172,12 @@
       });
       fetch("/tiles/order", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
     }
-    window.Sortable.create(cats, { handle: "[data-cat-handle]", draggable: "[data-cat]", animation: 150, onEnd: save });
+    // forceFallback: Sortable's own mouse/touch dragging instead of the browser's drag and drop,
+    // which behaves the same in every browser (and can be driven by browser tests)
+    var common = { animation: 150, forceFallback: true, onEnd: save };
+    window.Sortable.create(cats, Object.assign({ handle: "[data-cat-handle]", draggable: "[data-cat]" }, common));
     cats.querySelectorAll("[data-tiles]").forEach(function (box) {
-      window.Sortable.create(box, { group: "tiles", draggable: "[data-tile]", filter: "a, button, input", preventOnFilter: false, animation: 150, onEnd: save });
+      window.Sortable.create(box, Object.assign({ group: "tiles", draggable: "[data-tile]", filter: "a, button, input", preventOnFilter: false }, common));
     });
   }
 

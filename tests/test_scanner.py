@@ -139,3 +139,61 @@ def test_cli_json(http_server, free_port, capsys):
     assert out["tried"] == 2
     assert [(r["address"], r["fingerprint"]) for r in out["found"]] == [(f"127.0.0.1:{port}", "jellyfin")]
     assert cli.main(["192.0.2.0/8"]) == 2
+
+
+def test_progress_errors_do_not_stop_cancelling():
+    calls = []
+
+    def progress(*_):
+        raise RuntimeError("database locked")
+
+    def cancelled():
+        calls.append(1)
+        return len(calls) > 2
+
+    result = run(
+        ["127.0.0.1"],
+        range(40000, 40200),
+        FPS,
+        rate=20,
+        progress=progress,
+        cancelled=cancelled,
+        progress_every=0.05,
+    )
+    assert result.cancelled
+
+
+def test_https_service_on_an_unusual_port_answering_400_over_http(http_server, tls_context, monkeypatch):
+    """Apache and Go answer plain HTTP on a TLS port with 400 and their own text: try HTTPS too."""
+    import scoutkeep.scanner.core as core
+
+    port = http_server({"/": (200, {}, page("Portainer"))}, tls=tls_context)
+    real_get = core._get
+
+    async def fake_get(client, url, limit=core.BODY_LIMIT):
+        if url.startswith("http://"):
+            import httpx
+
+            return httpx.Response(
+                400, request=httpx.Request("GET", url)
+            ), b"Client sent an HTTP request to an HTTPS server."
+        return await real_get(client, url, limit)
+
+    monkeypatch.setattr(core, "_get", fake_get)
+    f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+    assert f.scheme == "https" and f.http.status == 200
+
+
+def test_slow_dripping_service_does_not_hold_the_scan(monkeypatch, http_server):
+    import scoutkeep.scanner.core as core
+
+    monkeypatch.setattr(core, "HTTP_DEADLINE", 0.3)
+
+    async def slow(*a, **kw):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(core, "fetch_http", slow)
+    port = http_server({"/": (200, {}, b"x")})
+    start = time.monotonic()
+    result = run(["127.0.0.1"], [port], FPS, rate=0)
+    assert time.monotonic() - start < 2 and result.findings[0].http is None

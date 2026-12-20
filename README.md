@@ -106,6 +106,10 @@ all optional, see [`config.env.example`](deploy/config/config.env.example):
 
 Scan ranges, exclusions, ports, parallelism and rate limit are set in the UI under *Scans*.
 
+- MySQL/MariaDB: create the database with `CHARACTER SET utf8mb4`, page titles can hold any character.
+- Behind a reverse proxy: pass the `Host` header through or set `X-Forwarded-Host`; forms from
+  another origin are refused.
+
 Library icons come from [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons)
 (Apache-2.0). The web process fetches an icon the first time it is shown and keeps it in
 `/var/lib/scoutkeep/icons`; without internet access the tile shows the favicon or letters.

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import errno
 import html
 import logging
 import re
@@ -34,6 +35,8 @@ BODY_LIMIT = 256 * 1024
 FAVICON_LIMIT = 60_000  # fits a MySQL BLOB
 MAX_REDIRECTS = 3
 HTTP_CONCURRENCY = 16
+HTTP_DEADLINE = 20.0  # seconds for everything about one open port (pages, favicon, probes)
+MAX_CONCURRENCY = 256  # stays well below the usual limit of 1024 open files
 USER_AGENT = "ScoutKeep (service discovery; self-hosted)"
 
 TITLE = re.compile(rb"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
@@ -112,7 +115,9 @@ async def tcp_check(host: str, port: int, timeout: float) -> TcpResult:
         _reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
     except TimeoutError:
         return TcpResult(host, port, False, timed_out=True)
-    except OSError:
+    except OSError as e:
+        if e.errno in (errno.EMFILE, errno.ENFILE):
+            raise  # out of file descriptors: the scan must fail, not report closed ports
         return TcpResult(host, port, False)
     latency = (time.monotonic() - start) * 1000
     writer.close()
@@ -209,16 +214,24 @@ async def _get(client: httpx.AsyncClient, url: str, limit: int = BODY_LIMIT) -> 
 
 async def fetch_http(client: httpx.AsyncClient, host: str, port: int) -> HttpInfo | None:
     order = ["https", "http"] if port in HTTPS_FIRST else ["http", "https"]
-    for scheme in order:
-        url = f"{scheme}://{host}:{port}/"
-        try:
-            resp, raw = await _get(client, url)
-        except (httpx.HTTPError, ssl.SSLError, OSError) as e:
-            log.debug("%s: %s", url, e)
-            continue
-        # nginx and others answer plain HTTP on an HTTPS port with 400 and this hint
-        if scheme == "http" and resp.status_code == 400 and b"HTTPS port" in raw:
-            continue
+    fallback: tuple[str, httpx.Response, bytes] | None = None
+    for scheme in order + [None]:
+        if scheme is None:  # HTTPS did not answer either: keep the 400 over HTTP
+            if fallback is None:
+                return None
+            scheme, resp, raw = fallback
+        else:
+            url = f"{scheme}://{host}:{port}/"
+            try:
+                resp, raw = await _get(client, url)
+            except (httpx.HTTPError, ssl.SSLError, OSError) as e:
+                log.debug("%s: %s", url, e)
+                continue
+            # A TLS port answers plain HTTP with 400 (nginx: "plain HTTP request was sent to HTTPS
+            # port", Apache and Go with other texts): try HTTPS before taking the 400.
+            if scheme == "http" and resp.status_code == 400 and "https" in order[order.index("http") :]:
+                fallback = (scheme, resp, raw)
+                continue
         first_redirect = None
         for _ in range(MAX_REDIRECTS):
             loc = resp.headers.get("location")
@@ -301,6 +314,7 @@ async def analyse(
         hit = await probe(client, fingerprints, base)
     if hit:
         finding.fingerprint, finding.reason = hit
+    info.body = ""  # matched; do not keep up to 256 KiB per service until the scan ends
     return finding
 
 
@@ -344,16 +358,20 @@ async def scan(
     async def reporter() -> None:
         while True:
             await asyncio.sleep(progress_every)
-            if cancelled and await asyncio.to_thread(cancelled):
-                result.cancelled = True
-                stop.set()
-                return
-            if progress:
-                await asyncio.to_thread(progress, result.tried, total, len(open_ports))
+            try:  # one failed database round trip must not end cancelling or progress for good
+                if cancelled and await asyncio.to_thread(cancelled):
+                    result.cancelled = True
+                    stop.set()
+                    return
+                if progress:
+                    await asyncio.to_thread(progress, result.tried, total, len(open_ports))
+            except Exception:
+                log.exception("progress update failed")
 
     rep = asyncio.create_task(reporter())
     try:
-        await asyncio.gather(*(tcp_worker() for _ in range(max(1, min(concurrency, total or 1)))))
+        workers = max(1, min(concurrency, MAX_CONCURRENCY, total or 1))
+        await asyncio.gather(*(tcp_worker() for _ in range(workers)))
         if not result.cancelled and open_ports:
             sem = asyncio.Semaphore(HTTP_CONCURRENCY)
             async with _client(timeout) as client:
@@ -364,7 +382,12 @@ async def scan(
                             return Finding(t.host, t.port, t.latency_ms)
                         await limiter.wait()
                         try:
-                            return await analyse(client, t, fingerprints)
+                            return await asyncio.wait_for(analyse(client, t, fingerprints), HTTP_DEADLINE)
+                        except TimeoutError:  # e.g. a device that drips its page byte by byte
+                            log.info(
+                                "%s:%s took longer than %s s, HTTP skipped", t.host, t.port, HTTP_DEADLINE
+                            )
+                            return Finding(t.host, t.port, t.latency_ms)
                         except Exception:  # one odd service must not end the scan
                             log.exception("analysing %s:%s failed", t.host, t.port)
                             return Finding(t.host, t.port, t.latency_ms)

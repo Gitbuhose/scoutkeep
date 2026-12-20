@@ -55,7 +55,7 @@
     <p class="hint" style="margin-top: 6px">{{ t("Set in the configuration (SCOUTKEEP_SCAN_INTERVAL, SCOUTKEEP_STATUS_INTERVAL).") }}</p>
     <form method="post" action="/scans/speed">
       <div class="speed">
-        <label>{{ t("At the same time") }}<input type="number" name="concurrency" min="1" max="1024" value="{{ scan.cfg.concurrency }}"></label>
+        <label>{{ t("At the same time") }}<input type="number" name="concurrency" min="1" max="256" value="{{ scan.cfg.concurrency }}"></label>
         <label>{{ t("At most per second") }}<input type="number" name="rate" min="1" max="10000" value="{{ scan.cfg.rate }}"></label>
         <label>{{ t("Wait (s)") }}<input type="number" name="timeout" min="0.2" max="10" step="0.1" value="{{ scan.cfg.timeout }}"></label>
       </div>

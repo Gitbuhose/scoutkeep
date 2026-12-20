@@ -184,3 +184,28 @@ def test_scan_settings_round_trip():
     with db.session() as s:
         cfg = load_scan(s)
     assert (cfg.ranges[0].spec, cfg.ports, cfg.concurrency, cfg.rate) == ("192.0.2.0/24", [80], 8, 200)
+
+
+def test_a_failure_while_storing_marks_the_run_failed(http_server, monkeypatch):
+    port = http_server({"/": (200, {}, b"<title>x</title>")})
+    configure(ranges=[ScanRange("loop", "127.0.0.1")], ports=[port], rate=0)
+    with db.session() as s, s.begin():
+        run_id = discovery.request_scan(s).id
+
+    def boom(*a, **kw):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(discovery, "record", boom)
+    run = discovery.run_full(run_id)
+    assert run.status == "failed" and "database went away" in run.error
+    with db.session() as s:
+        assert discovery.active_run(s) is None
+
+
+def test_cancel_and_start_do_not_overwrite_each_other():
+    configure(ranges=[ScanRange("loop", "127.0.0.1")], ports=[1], rate=0)
+    with db.session() as s, s.begin():
+        run_id = discovery.request_scan(s).id
+        discovery.cancel_scan(s)  # cancelled while still queued
+    run = discovery.run_full(run_id)  # the worker picks it up a moment too late
+    assert run.status == "cancelled" and run.done == 0

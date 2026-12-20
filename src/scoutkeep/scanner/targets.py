@@ -12,7 +12,11 @@ MAX_ADDRESSES = 4096
 
 
 class RangeError(ValueError):
-    pass
+    """text is an English message with {placeholders} (translated in the web UI), params their values."""
+
+    def __init__(self, text: str, **params: object):
+        super().__init__(text.format(**params))
+        self.text, self.params = text, params
 
 
 def parse(spec: str) -> list[IPv4Address]:
@@ -22,7 +26,7 @@ def parse(spec: str) -> list[IPv4Address]:
         if "/" in spec:
             net = ipaddress.IPv4Network(spec, strict=False)
             if net.num_addresses > MAX_ADDRESSES:
-                raise RangeError(f"{spec}: more than {MAX_ADDRESSES} addresses")
+                raise RangeError("{spec}: more than {n} addresses", spec=spec, n=MAX_ADDRESSES)
             # hosts() leaves out network and broadcast address (except for /31 and /32)
             return list(net.hosts()) if net.prefixlen < 31 else list(net)
         if "-" in spec:
@@ -32,15 +36,15 @@ def parse(spec: str) -> list[IPv4Address]:
                 last_s = first_s.rsplit(".", 1)[0] + "." + last_s
             last = IPv4Address(last_s)
             if last < first:
-                raise RangeError(f"{spec}: the end is before the start")
+                raise RangeError("{spec}: the end is before the start", spec=spec)
             if int(last) - int(first) + 1 > MAX_ADDRESSES:
-                raise RangeError(f"{spec}: more than {MAX_ADDRESSES} addresses")
+                raise RangeError("{spec}: more than {n} addresses", spec=spec, n=MAX_ADDRESSES)
             return [IPv4Address(i) for i in range(int(first), int(last) + 1)]
         return [IPv4Address(spec)]
     except ValueError as e:
         if isinstance(e, RangeError):
             raise
-        raise RangeError(f"{spec}: not an IPv4 range ({e})") from None
+        raise RangeError("{spec}: not an IPv4 address or range", spec=spec) from None
 
 
 def expand(specs: Iterable[str], exclude: Iterable[str] = ()) -> list[IPv4Address]:
@@ -61,15 +65,15 @@ def parse_ports(text: str) -> list[int]:
             if "-" in part:
                 a, b = (int(x) for x in part.split("-", 1))
                 if b < a or b - a > 1000:
-                    raise RangeError(f"{part}: not a sensible port span")
+                    raise RangeError("{part}: not a sensible port span", part=part)
                 ports.update(range(a, b + 1))
             else:
                 ports.add(int(part))
         except ValueError as e:
             if isinstance(e, RangeError):
                 raise
-            raise RangeError(f"not a port: {part}") from None
+            raise RangeError("not a port: {part}", part=part) from None
     bad = [p for p in ports if not 1 <= p <= 65535]
     if bad:
-        raise RangeError(f"not a port: {bad[0]}")
+        raise RangeError("not a port: {part}", part=bad[0])
     return sorted(ports)

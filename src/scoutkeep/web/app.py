@@ -30,7 +30,7 @@ from .. import __version__, auth, db, discovery
 from ..config import get_settings
 from ..models import AdminUser, Category, ScanRun, Service, Tile, WorkerHeartbeat, utcnow
 from ..scanner import fingerprints as fpmod
-from ..scanner.core import host_key
+from ..scanner.core import MAX_CONCURRENCY, host_key
 from ..scanner.targets import RangeError, parse, parse_ports
 from ..settings import Exclusion, ScanRange, load_scan, save_scan
 from .fmt import Fmt, color, initials
@@ -80,7 +80,7 @@ def tile_view(tile: Tile, cat_index: int, f: Fmt) -> dict:
     icon = None
     if tile.icon_kind == "lib" and tile.icon_ref and get_settings().icon_url:
         icon = f"/icons/lib/{tile.icon_ref}"
-    elif tile.icon_kind == "favicon" and tile.service_id and tile.service and tile.service.favicon:
+    elif tile.icon_kind == "favicon" and tile.service_id and tile.service and tile.service.favicon_type:
         icon = f"/icons/service/{tile.service_id}"
     if tile.online is True:
         status = f.t("awake")
@@ -182,12 +182,12 @@ def service_view(svc: Service, fps: dict[str, fpmod.Fingerprint], f: Fmt, index:
         "state": svc.state,
         "initials": initials(fp.name) if fp else "?",
         "color": col,
-        "favicon": f"/icons/service/{svc.id}" if svc.favicon else None,
+        "favicon": f"/icons/service/{svc.id}" if svc.favicon_type else None,
         "icon_slug": fp.icon if fp else None,
         "card_icon": (
             f"/icons/lib/{fp.icon}"
             if fp and fp.icon and get_settings().icon_url
-            else (f"/icons/service/{svc.id}" if svc.favicon else None)
+            else (f"/icons/service/{svc.id}" if svc.favicon_type else None)
         ),
         "category": category_name(f.t, fp.category if fp else None),
         "suggested_name": fp.name if fp else (svc.title or svc.address),
@@ -238,14 +238,16 @@ def _count(spec: str) -> int:
         return 0
 
 
-def state_token(s: Session) -> str:
-    """Changes whenever something on screen should change; the events stream compares it."""
+def state_token(s: Session, progress: bool = False) -> str:
+    """Changes whenever something on screen should change; the events stream compares it. The
+    progress of a running scan only counts for the Scans page (progress=True)."""
     new = s.scalar(select(func.count()).select_from(Service).where(Service.state == "new"))
     tiles = s.execute(select(Tile.id, Tile.online, Tile.category_id, Tile.position, Tile.name)).all()
     run = discovery.active_run(s)
     last = s.scalar(select(func.max(ScanRun.id)).where(ScanRun.kind == "full"))
     w = worker_status()["running"]
-    raw = repr((new, sorted(tiles), run and (run.id, run.status, run.done), last, w))
+    scan = run and (run.id, run.status, run.done if progress else None)
+    raw = repr((new, sorted(tiles), scan, last, w))
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
@@ -271,7 +273,10 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         """Forms only from our own pages: a POST with a foreign Origin is refused (CSRF)."""
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
-            if origin and origin != "null" and urlsplit(origin).netloc != request.headers.get("host"):
+            # behind a reverse proxy that rewrites Host, X-Forwarded-Host names the outside name
+            hosts = {request.headers.get("host"), request.headers.get("x-forwarded-host")} - {None}
+            # "null": a sandboxed frame or a data: page; never one of our own forms
+            if origin and (origin == "null" or urlsplit(origin).netloc not in hosts):
                 return Response("cross-site request refused", status_code=403)
         return await call_next(request)
 
@@ -299,8 +304,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         user = ctx.pop("user", None)
         if user is None and s is not None:
             user = user_of(request, s)
-        new_count = 0
-        if s is not None and user is not None:
+        new_count = ctx.pop("new_count", None)
+        if new_count is None and s is not None and user is not None:
             new_count = len([x for x in new_services(s) if x.state == "new"])
         resp = templates.TemplateResponse(
             request,
@@ -343,6 +348,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             "news": news,
             "news_known": [n["name"] for n in news if n["known"]][:3],
             "editing": bool(user) and request.query_params.get("edit") == "1",
+            "new_count": len(news),
             "has_ranges": discovery.has_ranges(s),
         }
 
@@ -366,13 +372,21 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         services.sort(key=lambda x: (host_key(x.host), x.port))
         services.sort(key=lambda x: x.state_changed_at, reverse=True)  # stable: newest first, then by address
         counts = {st: sum(1 for x in services if x.state == st) for st in STATES}
+        new_count = counts["new"]
         items = [service_view(x, fps, f, i) for i, x in enumerate(services) if x.state == tab]
         last_scan = s.scalars(
             select(ScanRun)
             .where(ScanRun.kind == "full", ScanRun.status == "done")
             .order_by(ScanRun.id.desc())
         ).first()
-        return {"user": user, "tab": tab, "counts": counts, "items": items, "last_scan": last_scan}
+        return {
+            "user": user,
+            "tab": tab,
+            "counts": counts,
+            "items": items,
+            "last_scan": last_scan,
+            "new_count": new_count,
+        }
 
     @app.get("/discovered", response_class=HTMLResponse)
     def discovered(request: Request, tab: str = "new") -> HTMLResponse:
@@ -615,7 +629,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "icon_kind": tile.icon_kind,
                 "icon_ref": tile.icon_ref or "",
                 "favicon": f"/icons/service/{tile.service_id}"
-                if tile.service and tile.service.favicon
+                if tile.service and tile.service.favicon_type
                 else None,
                 "categories": [c.name for c in categories(s)],
                 "service_id": tile.service_id,
@@ -641,8 +655,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             try:
                 name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
             except ValueError as e:
-                return back(f"/tiles/{tile_id:int}/edit", error=str(e))
-            if icon_kind == "favicon" and not (tile.service and tile.service.favicon):
+                return back(f"/tiles/{tile_id}/edit", error=str(e))
+            if icon_kind == "favicon" and not (tile.service and tile.service.favicon_type):
                 icon_kind = "letter"
             old_cat = tile.category
             tile.name, tile.url, tile.icon_kind, tile.icon_ref = name, url, icon_kind, ref
@@ -757,7 +771,9 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             cfg = load_scan(s)
             try:
                 change(cfg)
-            except (RangeError, ValueError) as e:
+            except RangeError as e:  # translated here: the message carries values
+                return back("/scans", error=translator(lang_of(request))(e.text, **e.params))
+            except ValueError as e:
                 return back("/scans", error=str(e))
             save_scan(s, cfg)
         return back("/scans", toast="saved")
@@ -811,7 +827,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         request: Request, concurrency: int = Form(64), rate: int = Form(200), timeout: float = Form(1.0)
     ):
         def change(cfg):
-            cfg.concurrency = max(1, min(concurrency, 1024))
+            cfg.concurrency = max(1, min(concurrency, MAX_CONCURRENCY))
             cfg.rate = max(1, min(rate, 10000))
             cfg.timeout = max(0.2, min(timeout, 10.0))
 
@@ -880,15 +896,29 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 return render(request, "setup.html", s, error="short")
             cookie = auth.make_cookie(s, user)
         resp = RedirectResponse("/scans", status_code=303)
-        resp.set_cookie(auth.COOKIE, cookie, max_age=auth.SESSION_SECONDS, httponly=True, samesite="lax")
+        resp.set_cookie(
+            auth.COOKIE,
+            cookie,
+            max_age=auth.SESSION_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+        )
         return resp
 
     # --- icons ----------------------------------------------------------------------------------
 
+    def may_view(request: Request, s: Session, public: bool = True) -> bool:
+        """Dashboard things: everybody if the dashboard is public, otherwise the admin."""
+        return (public and get_settings().public_dashboard) or user_of(request, s) is not None
+
     @app.get("/icons/service/{service_id:int}")
-    def service_icon(service_id: int) -> Response:
+    def service_icon(request: Request, service_id: int) -> Response:
         with db.session() as s:
             svc = s.get(Service, service_id)
+            # a suggestion's favicon is the admin's business; a tile's is on the dashboard
+            if not may_view(request, s, public=svc is not None and svc.state == "accepted"):
+                return Response(status_code=403)
             if svc is None or not svc.favicon or not (svc.favicon_type or "").startswith("image/"):
                 return Response(status_code=404)
             return Response(
@@ -900,8 +930,15 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     icon_misses: dict[str, float] = {}
 
     @app.get("/icons/lib/{slug}")
-    async def library_icon(slug: str) -> Response:
+    async def library_icon(request: Request, slug: str) -> Response:
         """An icon of the dashboard-icons collection, fetched once and kept in data_dir/icons."""
+
+        def allowed() -> bool:
+            with db.session() as s:
+                return may_view(request, s)
+
+        if not await run_in_threadpool(allowed):
+            return Response(status_code=403)
         base = get_settings().icon_url.rstrip("/")
         if not SLUG.match(slug) or not base:
             return Response(status_code=404)
@@ -938,16 +975,27 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                         media_type="image/svg+xml" if ext == "svg" else "image/png",
                         headers={**SAFE_IMAGE_HEADERS, "cache-control": "max-age=86400"},
                     )
+        if len(icon_misses) > 1000:
+            icon_misses.clear()
         icon_misses[slug] = time.time()
         return Response(status_code=404)
 
     # --- events and health ------------------------------------------------------------------
 
     @app.get("/events")
-    async def events(request: Request) -> StreamingResponse:
+    async def events(request: Request, scope: str = "dashboard") -> Response:
+        """scope=dashboard: tiles and suggestions; scope=scans: also the progress of a running scan."""
+
+        def allowed() -> bool:
+            with db.session() as s:
+                return may_view(request, s)
+
+        if not await run_in_threadpool(allowed):
+            return Response(status_code=403)
+
         def token() -> str:
             with db.session() as s:
-                return state_token(s)
+                return state_token(s, progress=scope == "scans")
 
         async def stream():
             last, quiet, sent = None, 0.0, 0

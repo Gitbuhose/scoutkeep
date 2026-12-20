@@ -119,7 +119,7 @@ def test_scan_settings(admin):
     assert [r.spec for r in cfg.ranges] == ["192.0.2.0/24"]
     assert [(e.address, e.note) for e in cfg.exclusions] == [("192.0.2.1", "Gateway")]
     assert cfg.ports == [80, 443, 8000, 8001, 8002]
-    assert (cfg.concurrency, cfg.rate, cfg.timeout) == (1024, 50, 0.5)
+    assert (cfg.concurrency, cfg.rate, cfg.timeout) == (256, 50, 0.5)
     page = admin.get("/scans").text
     assert "Server network" in page and "254 addresses in all." in page
 
@@ -371,3 +371,54 @@ def test_admin_cli(monkeypatch, capsys):
     assert auth.admin_main(["set-password"]) == 0
     with db.session() as s:
         assert auth.authenticate(s, "admin", PASSWORD)
+
+
+def test_tile_edit_with_bad_input_goes_back_to_the_form(admin):
+    admin.post("/tiles", data={"name": "Router", "category": "Network", "url": "https://192.0.2.1/"})
+    with db.session() as s:
+        tid = s.scalars(select(Tile.id)).one()
+    r = admin.post(f"/tiles/{tid}", data={"name": "", "category": "Network", "url": "https://192.0.2.1/"})
+    assert r.status_code == 303 and r.headers["location"].startswith(f"/tiles/{tid}/edit?error=")
+
+
+def test_setup_refuses_a_sandboxed_foreign_page():
+    with client() as c:
+        r = c.post("/setup", data={"password": PASSWORD, "password2": PASSWORD}, headers={"origin": "null"})
+        assert r.status_code == 403
+        with db.session() as s:
+            assert not auth.admin_exists(s)
+
+
+def test_origin_behind_a_reverse_proxy(admin):
+    h = {"origin": "https://scout.example.com", "x-forwarded-host": "scout.example.com"}
+    assert admin.post("/scans/ports", data={"ports": "80"}, headers=h).status_code == 303
+
+
+def test_range_errors_are_german(admin):
+    r = admin.post(
+        "/scans/ranges", data={"name": "x", "spec": "192.0.0.0/8"}, headers={"accept-language": "de"}
+    )
+    page = admin.get(r.headers["location"], headers={"accept-language": "de"}).text
+    assert "mehr als 4096 Adressen" in page
+
+
+def test_icons_and_events_follow_the_login_rule(monkeypatch):
+    monkeypatch.setenv("SCOUTKEEP_PUBLIC_DASHBOARD", "false")
+    from scoutkeep.config import get_settings
+
+    get_settings.cache_clear()
+    sid = None
+    with client() as c:
+        sid = add_service(favicon=b"\x89PNG", favicon_type="image/png")
+        assert c.get(f"/icons/service/{sid}").status_code == 403
+        assert c.get("/icons/lib/grafana").status_code == 403
+        assert c.get("/events").status_code == 403
+
+
+def test_favicon_of_a_suggestion_needs_login():
+    with client() as c:
+        sid = add_service(favicon=b"\x89PNG", favicon_type="image/png")
+        assert c.get(f"/icons/service/{sid}").status_code == 403  # not on the dashboard yet
+        with db.session() as s, s.begin():
+            s.get(Service, sid).state = "accepted"
+        assert c.get(f"/icons/service/{sid}").status_code == 200

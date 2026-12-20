@@ -18,7 +18,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, deferred, mapped_column, relationship
 
 
 def utcnow() -> datetime:
@@ -56,7 +56,7 @@ class ScanRun(Base):
     found: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     # queued, running, cancel, done, cancelled, failed
-    status: Mapped[str] = mapped_column(String(16), default="done")
+    status: Mapped[str] = mapped_column(String(16), default="done", index=True)
     trigger: Mapped[str] = mapped_column(String(16), default="schedule")  # schedule, manual, api
     new: Mapped[int] = mapped_column(Integer, default=0)
     total: Mapped[int] = mapped_column(Integer, default=0)  # connections to try
@@ -102,9 +102,10 @@ class Service(Base):
     redirect: Mapped[str | None] = mapped_column(String(500), nullable=True)
     fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     match_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    favicon: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # deferred: loaded only when used, lists of services stay small
+    favicon: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
     favicon_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    state: Mapped[str] = mapped_column(String(16), default="new")
+    state: Mapped[str] = mapped_column(String(16), default="new", index=True)
     first_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     state_changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

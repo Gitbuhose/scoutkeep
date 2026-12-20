@@ -12,7 +12,7 @@ import threading
 from datetime import datetime
 from urllib.parse import urlsplit
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from . import db
@@ -54,13 +54,22 @@ def request_scan(s: Session, trigger: str = "manual") -> ScanRun:
 
 
 def cancel_scan(s: Session) -> bool:
+    """Conditional updates, so a scan the worker starts at the same moment is not overwritten."""
     run = active_run(s)
     if run is None:
         return False
-    run.status = "cancelled" if run.status == "queued" else "cancel"
-    if run.status == "cancelled":
-        run.finished_at = utcnow()
-    return True
+    now = utcnow()
+    if _move(s, run.id, "queued", status="cancelled", finished_at=now):
+        return True
+    return _move(s, run.id, "running", status="cancel")
+
+
+def _move(s: Session, run_id: int, expected: str, **values) -> bool:
+    """Set values only if the run still has status `expected` (one UPDATE ... WHERE)."""
+    res = s.execute(update(ScanRun).where(ScanRun.id == run_id, ScanRun.status == expected).values(**values))
+    if res.rowcount:
+        s.expire_all()
+    return bool(res.rowcount)
 
 
 # --- full scan ----------------------------------------------------------------------------------
@@ -149,11 +158,17 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun:
         if not hosts or not cfg.ports:
             raise NoRange("the scan ranges hold no address or no port is set")
     except (RangeError, NoRange) as e:
-        _set(run_id, status="failed", error=str(e)[:1000], finished_at=utcnow())
+        with db.session() as s, s.begin():
+            _move(s, run_id, "queued", status="failed", error=str(e)[:1000], finished_at=utcnow())
         return _get(run_id)
 
     total = len(hosts) * len(cfg.ports)
-    _set(run_id, status="running", started_at=utcnow(), total=total, done=0, found=0)
+    with db.session() as s, s.begin():
+        started = _move(
+            s, run_id, "queued", status="running", started_at=utcnow(), total=total, done=0, found=0
+        )
+    if not started:  # cancelled while it was waiting
+        return _get(run_id)
     settings = get_settings()
     fps = fpmod.load(fpmod.SHIPPED, settings.data_dir / "fingerprints")
     log.info("full scan %s: %s addresses x %s ports", run_id, len(hosts), len(cfg.ports))
@@ -175,6 +190,29 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun:
         _set(run_id, status="failed", error=f"{type(e).__name__}: {e}"[:1000], finished_at=utcnow())
         return _get(run_id)
 
+    try:
+        _finish(run_id, result, stop)
+    except Exception as e:  # never leave the run "running": it would block every later scan
+        log.exception("storing the results of scan %s failed", run_id)
+        _set(
+            run_id,
+            status="failed",
+            error=f"storing results: {type(e).__name__}: {e}"[:1000],
+            finished_at=utcnow(),
+        )
+        return _get(run_id)
+    log.info(
+        "full scan %s %s in %s s: %s open, %s timed out",
+        run_id,
+        "cancelled" if result.cancelled else "done",
+        result.seconds,
+        len(result.findings),
+        result.slow,
+    )
+    return _get(run_id)
+
+
+def _finish(run_id: int, result: ScanResult, stop: threading.Event | None) -> None:
     with db.session() as s, s.begin():
         run = s.get(ScanRun, run_id)
         run.finished_at = utcnow()
@@ -193,15 +231,6 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun:
         )
         if old:
             s.execute(delete(ScanRun).where(ScanRun.id.in_(old)))
-    log.info(
-        "full scan %s %s in %s s: %s open, %s timed out",
-        run_id,
-        "cancelled" if result.cancelled else "done",
-        result.seconds,
-        len(result.findings),
-        result.slow,
-    )
-    return _get(run_id)
 
 
 def _get(run_id: int) -> ScanRun:

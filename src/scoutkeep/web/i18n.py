@@ -198,6 +198,12 @@ DE = {
     "Ports": "Ports",
     "Separated by commas; spans like 8000-8010 work too.": "Mit Komma getrennt; Spannen wie 8000-8010 gehen auch.",
     "At least one port is needed.": "Mindestens ein Port ist nötig.",
+    # scanner/targets.py (RangeError)
+    "{spec}: more than {n} addresses": "{spec}: mehr als {n} Adressen",
+    "{spec}: the end is before the start": "{spec}: das Ende liegt vor dem Anfang",
+    "{spec}: not an IPv4 address or range": "{spec}: keine IPv4-Adresse und kein Bereich",
+    "{part}: not a sensible port span": "{part}: keine sinnvolle Port-Spanne",
+    "not a port: {part}": "kein Port: {part}",
     "At most 200 ports.": "Höchstens 200 Ports.",
     "How often and how fast": "Wie oft und wie schnell",
     "Big round": "Großer Rundgang",

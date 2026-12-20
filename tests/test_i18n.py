@@ -28,3 +28,10 @@ def test_pick_lang():
 def test_translator_formats():
     assert translator("de")("last seen {t}", t="x") == "zuletzt gesehen x"
     assert translator("en")("Scanner") == "Scanner"
+
+
+def test_scanner_messages_shown_in_the_ui_have_german():
+    src = (WEB.parent / "scanner" / "targets.py").read_text()
+    texts = set(re.findall(r'RangeError\(\s*"(.+?)"', src))
+    assert texts, "no texts found, pattern broken?"
+    assert sorted(texts - DE.keys()) == []
