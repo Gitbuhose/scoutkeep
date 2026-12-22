@@ -33,12 +33,21 @@ def data_dir(tmp_path, monkeypatch):
         f.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def quick_probes(monkeypatch):
+    """No pause between probes, except in the tests that measure it (they set their own)."""
+    from scoutkeep.scanner import core
+
+    monkeypatch.setattr(core, "PROBE_GAP", 0)
+
+
 # --- small HTTP servers on 127.0.0.1 for scanner tests ------------------------------------------
 
 import http.server  # noqa: E402
 import socket  # noqa: E402
 import ssl  # noqa: E402
 import threading  # noqa: E402
+import time  # noqa: E402
 from collections.abc import Callable  # noqa: E402
 
 # path -> (status, headers, body)
@@ -47,8 +56,11 @@ Routes = dict[str, tuple[int, dict[str, str], bytes]]
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     routes: Routes = {}
+    log: list[tuple[float, str]] | None = None
 
     def do_GET(self):  # noqa: N802
+        if self.log is not None:
+            self.log.append((time.monotonic(), self.path))
         status, headers, body = self.routes.get(self.path.split("?")[0], (404, {}, b"not found"))
         self.send_response_only(status)
         headers = {"content-type": "text/html; charset=utf-8", **headers}
@@ -64,11 +76,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
 @pytest.fixture
 def http_server() -> Callable[..., int]:
-    """http_server(routes, tls_context=None) -> port; servers stop after the test."""
+    """http_server(routes, tls_context=None, log=None) -> port; servers stop after the test. log: a list
+    that gets (time.monotonic(), path) of every request."""
     servers = []
 
-    def start(routes: Routes, tls: ssl.SSLContext | None = None) -> int:
-        handler = type("H", (_Handler,), {"routes": routes})
+    def start(routes: Routes, tls: ssl.SSLContext | None = None, log: list | None = None) -> int:
+        handler = type("H", (_Handler,), {"routes": routes, "log": log})
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         if tls is not None:
             srv.socket = tls.wrap_socket(srv.socket, server_side=True)

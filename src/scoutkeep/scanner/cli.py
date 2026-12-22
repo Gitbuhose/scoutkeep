@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("ranges", nargs="+", help="CIDR, span (a-b) or address")
     ap.add_argument("--exclude", action="append", default=[], help="address or range to skip (repeatable)")
     ap.add_argument("--ports", default=",".join(map(str, DEFAULT_PORTS)))
-    ap.add_argument("--concurrency", type=int, default=64)
+    ap.add_argument("--concurrency", type=int, default=128)
     ap.add_argument("--rate", type=float, default=200, help="new connections per second at most")
     ap.add_argument("--timeout", type=float, default=1.0, help="seconds per TCP connection")
     ap.add_argument("--json", action="store_true", help="print JSON instead of a table")

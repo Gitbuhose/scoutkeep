@@ -2,6 +2,7 @@ id: vaultwarden
 name: Vaultwarden
 icon: vaultwarden
 category: Tools
+ports: [80, 443]
 match:
   - title: "Vaultwarden"
   - title: "Bitwarden Web Vault"

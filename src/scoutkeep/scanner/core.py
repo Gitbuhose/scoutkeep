@@ -4,7 +4,9 @@
    limited parallelism, a rate limit and a timeout per connection.
 2. For every open port: HTTP(S) page, title, Server header, favicon (self-signed certificates are
    accepted, only reading). Redirects are followed on the same host only.
-3. Fingerprints: passive rules on what was loaded anyway, then probes for what is still unknown.
+3. Fingerprints: passive rules on what was loaded anyway, then probes for what is still unknown:
+   one request at a time per host, PROBE_GAP apart, so an IDS or CrowdSec ("http-probing": more
+   than 10 different paths answered with 404 within a short time) has no reason to block us.
 """
 
 from __future__ import annotations
@@ -18,14 +20,14 @@ import logging
 import re
 import ssl
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from .fingerprints import Fingerprint, match_passive
+from .fingerprints import Fingerprint, Rule, match_passive
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +41,8 @@ HTTP_CONCURRENCY = 16
 # get their own deadline, so a device that hangs on probes keeps its title and favicon.
 HTTP_DEADLINE = 20.0
 FAVICON_DEADLINE = 10.0
+PROBE_DEADLINE = 10.0  # one probe request; a service that hangs on one is not probed further
+PROBE_GAP = 2.0  # seconds between two probe requests to the same host
 MAX_CONCURRENCY = 256  # stays well below the usual limit of 1024 open files
 USER_AGENT = "ScoutKeep (service discovery; self-hosted)"
 
@@ -78,6 +82,8 @@ class Finding:
     http: HttpInfo | None = None
     fingerprint: Fingerprint | None = None
     reason: str | None = None  # what matched, e.g. "title" or "path:/api/health"
+    probed: bool = False  # the probes ran this time (to the end, or given up on a hanging service)
+    probes_skipped: bool = False  # probed before and the page is the same: what was learned stays
 
     @property
     def scheme(self) -> str | None:
@@ -288,29 +294,48 @@ async def fetch_favicon(client: httpx.AsyncClient, info: HttpInfo, raw: bytes, h
             return
 
 
+def probe_rules(fingerprints: list[Fingerprint], port: int) -> list[tuple[Fingerprint, Rule]]:
+    """All probes, those of services that usually listen on this port first."""
+    first = [fp for fp in fingerprints if fp.probe and port in fp.ports]
+    rest = [fp for fp in fingerprints if fp.probe and port not in fp.ports]
+    return [(fp, rule) for fp in first + rest for rule in fp.probe]
+
+
 async def probe(
-    client: httpx.AsyncClient, fingerprints: list[Fingerprint], base: str
-) -> tuple[Fingerprint, str] | None:
-    for fp in fingerprints:
-        for rule in fp.probe:
-            try:
-                resp, raw = await _get(client, urljoin(base, rule.path))
-            except (httpx.HTTPError, ssl.SSLError, OSError):
-                continue
-            headers = {k.lower(): v for k, v in resp.headers.items()}
-            body = _decode(raw, headers.get("content-type", ""))
-            if rule.matches(extract_title(raw), headers, body, resp.status_code):
-                return fp, rule.reason()
-    return None
+    client: httpx.AsyncClient,
+    fingerprints: list[Fingerprint],
+    base: str,
+    port: int,
+    pace: Callable[[], Awaitable[None]] | None = None,
+    stop: asyncio.Event | None = None,
+) -> tuple[tuple[Fingerprint, str] | None, bool]:
+    """(hit, finished): finished is False only when stop was set before all probes were tried."""
+    for fp, rule in probe_rules(fingerprints, port):
+        if stop is not None and stop.is_set():
+            return None, False
+        if pace is not None:
+            await pace()
+        try:
+            resp, raw = await asyncio.wait_for(_get(client, urljoin(base, rule.path)), PROBE_DEADLINE)
+        except TimeoutError:
+            log.info("%s: probe %s took longer than %s s, no more probes", base, rule.path, PROBE_DEADLINE)
+            return None, True
+        except (httpx.HTTPError, ssl.SSLError, OSError):
+            continue
+        headers = {k.lower(): v for k, v in resp.headers.items()}
+        body = _decode(raw, headers.get("content-type", ""))
+        if rule.matches(extract_title(raw), headers, body, resp.status_code):
+            return (fp, rule.reason()), True
+    return None, True
 
 
 async def analyse(
     client: httpx.AsyncClient,
     tcp: TcpResult,
     fingerprints: list[Fingerprint],
-    probes: bool = True,
     deadline: float | None = None,
 ) -> Finding:
+    """Start page, favicon and the passive rules; probes come later (see scan)."""
     deadline = deadline or HTTP_DEADLINE
     finding = Finding(tcp.host, tcp.port, tcp.latency_ms)
     try:
@@ -322,16 +347,63 @@ async def analyse(
     if info is None:
         return finding
     hit = match_passive(fingerprints, info.title, info.headers, info.body)
-    if hit is None and probes:
-        base = f"{info.scheme}://{tcp.host}:{tcp.port}/"
-        try:
-            hit = await asyncio.wait_for(probe(client, fingerprints, base), deadline)
-        except TimeoutError:
-            log.info("%s:%s: probes took longer than %s s", tcp.host, tcp.port, deadline)
     if hit:
         finding.fingerprint, finding.reason = hit
     info.body = ""  # matched; do not keep up to 256 KiB per service until the scan ends
     return finding
+
+
+def page_key(info: HttpInfo) -> tuple[str | None, str | None]:
+    """What tells whether a page is still the one that was probed: title and Server header (as
+    stored, at most 255 characters)."""
+    return info.title, (info.headers.get("server") or "")[:255] or None
+
+
+async def probe_all(
+    client: httpx.AsyncClient,
+    findings: list[Finding],
+    fingerprints: list[Fingerprint],
+    skip: Mapping[tuple[str, int], tuple[str | None, str | None] | None],
+    limiter: RateLimiter,
+    sem: asyncio.Semaphore,
+    stop: asyncio.Event,
+) -> None:
+    """Probes for web services nothing recognised: hosts in parallel, one request at a time per host,
+    PROBE_GAP apart. skip: (host, port) -> None (never probe: accepted or ignored) or the page_key
+    of the last probing (probe again only if the page changed)."""
+    todo: dict[str, list[Finding]] = {}
+    for f in findings:
+        if f.http is None or f.fingerprint is not None:
+            continue
+        key = (f.host, f.port)
+        if key in skip and (skip[key] is None or skip[key] == page_key(f.http)):
+            f.probes_skipped = True
+            continue
+        todo.setdefault(f.host, []).append(f)
+
+    async def host(items: list[Finding]) -> None:
+        last = 0.0
+
+        async def pace() -> None:
+            nonlocal last
+            delay = last + PROBE_GAP - time.monotonic()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            await limiter.wait()
+            last = time.monotonic()
+
+        async with sem:
+            for f in items:
+                base = f"{f.http.scheme}://{f.host}:{f.port}/"
+                try:
+                    hit, f.probed = await probe(client, fingerprints, base, f.port, pace, stop)
+                except Exception:  # one odd service must not end the scan
+                    log.exception("probing %s failed", base)
+                    continue
+                if hit:
+                    f.fingerprint, f.reason = hit
+
+    await asyncio.gather(*(host(items) for items in todo.values()))
 
 
 async def scan(
@@ -345,9 +417,11 @@ async def scan(
     progress: Callable[[int, int, int], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
     progress_every: float = 1.0,
+    skip_probes: Mapping[tuple[str, int], tuple[str | None, str | None] | None] | None = None,
 ) -> ScanResult:
     """Scan all hosts x ports. progress(done, total, found) and cancelled() are called from the event
-    loop about every progress_every seconds; keep them quick (or they run in a thread, see worker)."""
+    loop about every progress_every seconds; keep them quick (or they run in a thread, see worker).
+    skip_probes: see probe_all."""
     started = time.monotonic()
     host_list = [str(h) for h in hosts]
     port_list = sorted(set(ports))
@@ -407,6 +481,10 @@ async def scan(
                             return Finding(t.host, t.port, t.latency_ms)
 
                 result.findings = list(await asyncio.gather(*(one(t) for t in open_ports)))
+                if not stop.is_set():
+                    await probe_all(
+                        client, result.findings, fingerprints, skip_probes or {}, limiter, sem, stop
+                    )
         else:
             result.findings = [Finding(t.host, t.port, t.latency_ms) for t in open_ports]
     finally:

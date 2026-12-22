@@ -7,11 +7,12 @@ The files shipped with ScoutKeep are in src/scoutkeep/fingerprints; own ones go 
     name: Grafana               # name for the tile
     icon: grafana               # slug in homarr-labs/dashboard-icons (optional)
     category: Monitoring        # suggested category (optional)
+    ports: [3000]               # usual ports; their probes are tried first there (optional)
     match:                      # passive: any entry matches; all keys of one entry must match
       - title: "^Grafana$"      # regular expressions, case-insensitive, searched anywhere
       - server: "^MinIO"        # the Server header
       - header: {x-powered-by: Express}
-      - body: "grafana-app"     # the first 256 KiB of the page
+      - body: "window\\.grafanaBootData"  # the first 256 KiB of the page (markup, not the name)
     probe:                      # active: only tried when no passive entry of any service matched
       - path: /api/health
         status: 200             # default 200
@@ -72,6 +73,7 @@ class Fingerprint:
     name: str
     icon: str | None = None
     category: str | None = None
+    ports: list[int] = field(default_factory=list)
     match: list[Rule] = field(default_factory=list)
     probe: list[Rule] = field(default_factory=list)
     source: str = ""
@@ -108,6 +110,20 @@ def _rule(d: object, where: str, probe: bool) -> Rule:
     return r
 
 
+def _ports(value: object) -> list[int]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("ports: expected a list of port numbers")
+    try:
+        ports = [int(p) for p in value]
+    except (TypeError, ValueError):
+        raise ValueError("ports: expected a list of port numbers") from None
+    if any(not 0 < p < 65536 for p in ports):
+        raise ValueError("ports: a port is between 1 and 65535")
+    return ports
+
+
 def parse(data: object, source: str = "") -> Fingerprint:
     if not isinstance(data, dict):
         raise ValueError("expected a mapping")
@@ -128,6 +144,7 @@ def parse(data: object, source: str = "") -> Fingerprint:
         name=str(data["name"]),
         icon=str(icon) if icon else None,
         category=str(data["category"]) if data.get("category") else None,
+        ports=_ports(data.get("ports")),
         match=match,
         probe=probe,
         source=source,

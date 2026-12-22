@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select, update
@@ -26,6 +26,7 @@ from .settings import load_scan
 log = logging.getLogger(__name__)
 
 KEEP_RUNS = 200  # scan history rows kept
+PROBE_AGAIN = timedelta(days=7)  # probes for an unchanged page; new own fingerprints get a chance
 
 
 class NoRange(Exception):
@@ -89,6 +90,22 @@ def tile_target(tile: Tile) -> tuple[str, int] | None:
     return u.hostname, port
 
 
+def probe_skips(s: Session, now: datetime | None = None) -> dict[tuple[str, int], tuple | None]:
+    """For scan(skip_probes=...): accepted and ignored services are never probed (the suggestion is
+    gone), the others not again within PROBE_AGAIN while title and Server header stay the same."""
+    now = now or utcnow()
+    skip: dict[tuple[str, int], tuple | None] = {}
+    rows = s.execute(
+        select(Service.host, Service.port, Service.state, Service.probed_at, Service.title, Service.server)
+    )
+    for host, port, state, probed_at, title, server in rows:
+        if state in ("accepted", "ignored"):
+            skip[(host, port)] = None
+        elif probed_at is not None and now - probed_at < PROBE_AGAIN:
+            skip[(host, port)] = (title, server)
+    return skip
+
+
 def record(s: Session, result: ScanResult, now: datetime | None = None) -> int:
     """Store the findings of a scan; returns how many services are new."""
     now = now or utcnow()
@@ -113,6 +130,8 @@ def record(s: Session, result: ScanResult, now: datetime | None = None) -> int:
                 new += 1
         update_service(svc, f)
         svc.last_seen = now
+        if f.probed:
+            svc.probed_at = now
         if svc.tile is not None:
             svc.tile.online, svc.tile.last_seen, svc.tile.checked_at = True, now, now
             svc.tile.latency_ms = f.latency_ms
@@ -128,8 +147,9 @@ def update_service(svc: Service, f: Finding) -> None:
     svc.scheme, svc.status_code, svc.title = h.scheme, h.status, h.title
     svc.server = (h.headers.get("server") or "")[:255] or None
     svc.redirect = h.redirect[:500] if h.redirect else None
-    svc.fingerprint = f.fingerprint.id if f.fingerprint else None
-    svc.match_reason = f.reason[:255] if f.reason else None
+    if f.fingerprint is not None or not f.probes_skipped:  # skipped: keep what the probes found
+        svc.fingerprint = f.fingerprint.id if f.fingerprint else None
+        svc.match_reason = f.reason[:255] if f.reason else None
     if h.favicon:
         svc.favicon, svc.favicon_type = h.favicon, h.favicon_type
 
@@ -171,6 +191,8 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun | None
         return _get(run_id)
     settings = get_settings()
     fps = fpmod.load(fpmod.SHIPPED, settings.data_dir / "fingerprints")
+    with db.session() as s:
+        skips = probe_skips(s)
     log.info("full scan %s: %s addresses x %s ports", run_id, len(hosts), len(cfg.ports))
     try:
         result = asyncio.run(
@@ -183,6 +205,7 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun | None
                 timeout=cfg.timeout,
                 progress=lambda done, _total, found: _set(run_id, done=done, found=found),
                 cancelled=lambda: bool(stop and stop.is_set()) or _status(run_id) == "cancel",
+                skip_probes=skips,
             )
         )
     except Exception as e:

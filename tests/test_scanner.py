@@ -199,20 +199,86 @@ def test_slow_dripping_service_does_not_hold_the_scan(monkeypatch, http_server):
     assert time.monotonic() - start < 2 and result.findings[0].http is None
 
 
+def probe_fp(fid: str, path: str, ports=()) -> fpmod.Fingerprint:
+    return fpmod.parse({"id": fid, "name": fid, "ports": list(ports), "probe": [{"path": path}]})
+
+
 def test_hanging_probes_keep_the_page(monkeypatch, http_server):
     import scoutkeep.scanner.core as core
 
-    monkeypatch.setattr(core, "HTTP_DEADLINE", 0.3)
+    monkeypatch.setattr(core, "PROBE_DEADLINE", 0.3)
+    monkeypatch.setattr(core, "PROBE_GAP", 0)
+    real = core._get
 
-    async def hang(*a, **kw):
-        await asyncio.sleep(5)
+    async def get(client, url, limit=core.BODY_LIMIT):
+        if url.endswith("/a"):
+            await asyncio.sleep(5)
+        return await real(client, url, limit)
 
-    monkeypatch.setattr(core, "probe", hang)
-    port = http_server({"/": (200, {}, page("Login"))})
+    monkeypatch.setattr(core, "_get", get)
+    log: list = []
+    port = http_server({"/": (200, {}, page("Login"))}, log=log)
     start = time.monotonic()
-    f = run(["127.0.0.1"], [port], FPS, rate=0, timeout=0.03).findings[0]
+    f = run(["127.0.0.1"], [port], [probe_fp("a", "/a"), probe_fp("b", "/b")], rate=0).findings[0]
     assert time.monotonic() - start < 2
     assert f.http.title == "Login" and f.fingerprint is None
+    assert f.probed and "/b" not in [p for _, p in log]  # given up on this service until next week
+
+
+def test_probes_to_one_host_are_spaced(monkeypatch, http_server):
+    import scoutkeep.scanner.core as core
+
+    monkeypatch.setattr(core, "PROBE_GAP", 0.2)
+    log: list = []
+    port = http_server({"/": (200, {}, page("Login"))}, log=log)
+    port2 = http_server({"/": (200, {}, page("Login"))}, log=log)
+    fps = [probe_fp(f"p{i}", f"/probe{i}") for i in range(3)]
+    found = run(["127.0.0.1"], [port, port2], fps, rate=0).findings
+    times = sorted(t for t, path in log if path.startswith("/probe"))
+    assert len(times) == 6  # 3 probes on each of the two ports of the same host
+    assert all(b - a >= 0.18 for a, b in zip(times, times[1:], strict=False))
+    assert all(f.probed and f.fingerprint is None for f in found)
+
+
+def test_an_unknown_service_gets_the_shipped_probes_spaced(monkeypatch, http_server):
+    import scoutkeep.scanner.core as core
+
+    monkeypatch.setattr(core, "PROBE_GAP", 0.05)
+    log: list = []
+    port = http_server({"/": (200, {}, page("Index of /"))}, log=log)
+    run(["127.0.0.1"], [port], FPS, rate=0)
+    paths = [p for _, p in log]
+    rules = sum(len(fp.probe) for fp in FPS)
+    assert paths[:2] == ["/", "/favicon.ico"] and len(paths) == 2 + rules
+    times = [t for t, p in log[2:]]
+    assert all(b - a >= 0.04 for a, b in zip(times, times[1:], strict=False))
+
+
+def test_probes_for_the_port_come_first(http_server):
+    log: list = []
+    routes = {"/": (200, {}, page("Login")), "/b": (200, {}, b"")}
+    port = http_server(routes, log=log)
+    f = run(["127.0.0.1"], [port], [probe_fp("a", "/a"), probe_fp("b", "/b", [port])], rate=0).findings[0]
+    assert (f.fingerprint.id, f.reason) == ("b", "path:/b")
+    assert [p for _, p in log if p in ("/a", "/b")] == ["/b"]
+
+
+def test_known_pages_are_not_probed_again(http_server):
+    log: list = []
+    port = http_server({"/": (200, {"server": "x"}, page("Login"))}, log=log)
+    key, fps = ("127.0.0.1", port), [probe_fp("a", "/a")]
+
+    def probes(skip):
+        log.clear()
+        f = run(["127.0.0.1"], [port], fps, rate=0, skip_probes=skip).findings[0]
+        return f, [p for _, p in log if p == "/a"]
+
+    f, sent = probes({key: ("Login", "x")})  # probed before, page unchanged
+    assert (f.probed, f.probes_skipped, sent) == (False, True, [])
+    f, sent = probes({key: ("Login", "y")})  # the page changed: maybe another program now
+    assert (f.probed, f.probes_skipped, sent) == (True, False, ["/a"])
+    f, sent = probes({key: None})  # accepted or ignored: never
+    assert (f.probed, f.probes_skipped, sent) == (False, True, [])
 
 
 def test_out_of_file_descriptors_fails_the_scan(monkeypatch):

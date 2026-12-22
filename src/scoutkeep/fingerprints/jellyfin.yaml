@@ -2,6 +2,7 @@ id: jellyfin
 name: Jellyfin
 icon: jellyfin
 category: Media
+ports: [8096]
 match:
   - title: "^Jellyfin$"
 probe:

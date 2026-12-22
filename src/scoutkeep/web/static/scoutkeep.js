@@ -6,15 +6,32 @@
   // hx-trigger="sk-changed from:body" then load themselves again.
   function connectEvents() {
     if (!window.EventSource || !document.querySelector("[hx-trigger*='sk-changed']")) return;
-    var first = true;
+    // A browser allows only 6 connections per server over HTTP/1.1, and every open stream holds one.
+    // So only a visible tab keeps its stream; a tab coming back reconnects, and the first event
+    // (how things are now) refreshes the page if something changed while it was in the background.
     var scope = document.getElementById("scan-status") ? "scans" : "dashboard";
-    var es = new EventSource("/events?scope=" + scope);
-    es.addEventListener("changed", function () {
-      if (first) { first = false; return; } // the first event only says how things are now
-      if (document.querySelector(".editing") || document.querySelector("dialog[open]")) return;
-      if (window.htmx) window.htmx.trigger(document.body, "sk-changed");
+    var es = null;
+    var last = null; // the state token of the last event
+    function open() {
+      if (es) return;
+      es = new EventSource("/events?scope=" + scope);
+      es.addEventListener("changed", function (ev) {
+        var changed = last !== null && ev.data !== last;
+        last = ev.data;
+        if (!changed) return;
+        if (document.querySelector(".editing") || document.querySelector("dialog[open]")) return;
+        if (window.htmx) window.htmx.trigger(document.body, "sk-changed");
+      });
+    }
+    function close() {
+      if (es) { es.close(); es = null; }
+    }
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) close(); else open();
     });
-    window.addEventListener("pagehide", function () { es.close(); });
+    window.addEventListener("pagehide", close);
+    window.addEventListener("pageshow", function () { if (!document.hidden) open(); });
+    if (!document.hidden) open();
   }
 
   // Ctrl+K (or /): search over the tiles of the dashboard.

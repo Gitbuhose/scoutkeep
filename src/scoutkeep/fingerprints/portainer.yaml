@@ -2,6 +2,7 @@ id: portainer
 name: Portainer
 icon: portainer
 category: Infrastructure
+ports: [9000, 9443]
 match:
   - title: "^Portainer$"
 probe:

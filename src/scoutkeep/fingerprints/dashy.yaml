@@ -2,5 +2,6 @@ id: dashy
 name: Dashy
 icon: dashy
 category: Tools
+ports: [8080]
 match:
   - title: "^Dashy"

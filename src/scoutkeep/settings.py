@@ -14,7 +14,12 @@ from sqlalchemy.orm import Session
 
 from .models import Setting
 
-DEFAULT_PORTS = [80, 443, 3000, 5000, 8000, 8006, 8080, 8096, 8123, 8443, 9000, 9443]
+# The usual ports of the shipped fingerprints (a test checks that). Every port costs about 2 s on a
+# /24 where nothing answers, with the default speed below.
+DEFAULT_PORTS = [
+    80, 81, 443, 1880, 2283, 3000, 3001, 5000, 5001, 7575, 8000, 8006, 8007, 8080, 8096, 8123, 8443,
+    9000, 9001, 9090, 9443, 32400,
+]  # fmt: skip
 
 
 @dataclass
@@ -34,7 +39,7 @@ class ScanSettings:
     ranges: list[ScanRange] = field(default_factory=list)
     exclusions: list[Exclusion] = field(default_factory=list)
     ports: list[int] = field(default_factory=lambda: list(DEFAULT_PORTS))
-    concurrency: int = 64  # connections at the same time
+    concurrency: int = 128  # connections at the same time (a silent /24 x 22 ports: about 45 s)
     rate: int = 200  # new connections per second at most (IDS/IPS, CrowdSec)
     timeout: float = 1.0  # seconds per TCP connection
 

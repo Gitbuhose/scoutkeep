@@ -2,9 +2,6 @@ id: adguard-home
 name: AdGuard Home
 icon: adguard-home
 category: Network
+ports: [80, 443, 3000]
 match:
   - title: "AdGuard Home"
-  - body: "AdGuard Home"
-probe:
-  - path: /login.html
-    body: "AdGuard Home"

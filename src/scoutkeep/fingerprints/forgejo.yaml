@@ -2,6 +2,7 @@ id: forgejo
 name: Forgejo
 icon: forgejo
 category: Development
+ports: [3000]
 match:
   - title: "Forgejo"
-  - body: "forgejo"
+  - body: 'class="page-footer"[\s\S]{0,400}href="https://forgejo\.org'

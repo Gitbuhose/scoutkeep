@@ -76,6 +76,49 @@ def test_full_scan_end_to_end(http_server, free_port):
     assert discovery.run_full(run_id).new == 0
 
 
+def scan_now():
+    with db.session() as s, s.begin():
+        run_id = discovery.request_scan(s).id
+    return discovery.run_full(run_id)
+
+
+def test_probes_run_once_per_service_and_again_after_a_week(http_server):
+    log: list = []
+    routes = {"/": (200, {}, b"<title>Login</title>"), "/api/health": (200, {}, b'{"database": "ok"}')}
+    port = http_server(routes, log=log)
+    configure(ranges=[ScanRange("loop", "127.0.0.1")], ports=[port], rate=0)
+
+    def probes() -> list[str]:
+        sent = [p for _, p in log if p not in ("/", "/favicon.ico")]
+        log.clear()
+        return sent
+
+    scan_now()
+    assert "/api/health" in probes()
+    with db.session() as s:
+        svc = s.scalars(select(Service)).one()
+        assert (svc.fingerprint, svc.match_reason) == ("grafana", "path:/api/health")
+        assert svc.probed_at is not None
+    scan_now()
+    assert probes() == []
+    with db.session() as s, s.begin():
+        svc = s.scalars(select(Service)).one()
+        assert (svc.fingerprint, svc.match_reason) == ("grafana", "path:/api/health")  # kept
+        svc.probed_at = utcnow() - timedelta(days=8)
+    scan_now()
+    assert "/api/health" in probes()
+
+
+def test_accepted_and_ignored_services_are_not_probed(http_server):
+    log: list = []
+    port = http_server({"/": (200, {}, b"<title>Login</title>")}, log=log)
+    configure(ranges=[ScanRange("loop", "127.0.0.1")], ports=[port], rate=0)
+    with db.session() as s, s.begin():
+        s.add(Service(host="127.0.0.1", port=port, state="ignored", title="Login"))
+    scan_now()
+    assert [p for _, p in log if p not in ("/", "/favicon.ico")] == []
+
+
 def test_scan_without_range_fails_readably():
     with db.session() as s, s.begin():
         run_id = discovery.request_scan(s).id

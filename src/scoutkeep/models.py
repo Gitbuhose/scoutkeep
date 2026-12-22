@@ -102,6 +102,9 @@ class Service(Base):
     redirect: Mapped[str | None] = mapped_column(String(500), nullable=True)
     fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     match_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # when the probes last ran to the end; with the same title and Server header they are not sent
+    # again for a week (see discovery.probe_skips)
+    probed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # deferred: loaded only when used, lists of services stay small
     favicon: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
     favicon_type: Mapped[str | None] = mapped_column(String(64), nullable=True)

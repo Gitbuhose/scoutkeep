@@ -2,6 +2,7 @@ id: proxmox-ve
 name: Proxmox VE
 icon: proxmox
 category: Infrastructure
+ports: [8006]
 match:
   - title: "Proxmox Virtual Environment"
-  - body: "pve-manager|PVE\\.UIOptions"
+  - body: 'src="/pve2/js/pvemanagerlib\.js'

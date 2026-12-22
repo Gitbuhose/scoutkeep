@@ -9,11 +9,12 @@ id: grafana                 # unique: lower case letters, digits and -
 name: Grafana               # name for the tile
 icon: grafana               # slug in homarr-labs/dashboard-icons, optional
 category: Monitoring        # suggested category, optional
+ports: [3000]               # usual ports, optional: their probes are tried first there
 match:                      # passive, from the page ScoutKeep loads anyway
   - title: "^Grafana$"      # page title
   - server: "^MinIO"        # Server header
   - header: {x-plex-protocol: "."}
-  - body: "grafana-app"     # first 256 KiB of the page
+  - body: "window\\.grafanaBootData *="   # first 256 KiB of the page
 probe:                      # active: extra requests, only when nothing matched passively
   - path: /api/health
     status: 200             # default 200
@@ -25,6 +26,12 @@ probe:                      # active: extra requests, only when nothing matched 
 - Title rules of all fingerprints are tried first, then Server and other headers, then the page body,
   then probes. A dashboard page that lists other services by name is therefore recognised by its own
   title before the body of the page could match one of the services it lists.
+- Body rules look for markup (an element, a script variable, an asset path, a footer link), never
+  for the bare name: a wiki page that mentions "Gitea" is not a Gitea.
+- Probes are extra requests. They only go to new services that no rule recognised, one request at a
+  time per host with 2 s in between, the probes of services whose `ports` list the port first, and
+  they are repeated only after 7 days or when title or Server header changed.
+- The default port list of ScoutKeep holds the `ports` of every shipped file (a test checks that).
 - The shipped rules come from the services' usual pages and have not all been checked against a
   running instance yet. A fix or a new service is welcome as a pull request (one file, plus a test in
   `tests/test_fingerprints.py` with the page text it matches).

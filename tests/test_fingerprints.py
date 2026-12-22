@@ -19,7 +19,7 @@ def test_every_shipped_file_loads():
 PAGES = [
     ("pve.example.com - Proxmox Virtual Environment", {}, "", "proxmox-ve"),
     ("Home Assistant", {}, "", "home-assistant"),
-    ("Login", {}, "<title>AdGuard Home</title>", "adguard-home"),
+    ("AdGuard Home", {}, "", "adguard-home"),
     ("Grafana", {}, "", "grafana"),
     ("MinIO Console", {}, "", "minio"),
     (None, {"server": "MinIO"}, "", "minio"),
@@ -30,6 +30,39 @@ PAGES = [
     ("Uptime Kuma", {}, "", "uptime-kuma"),
     ("Nginx Proxy Manager", {}, "", "nginx-proxy-manager"),
     ("Index of /", {}, "", None),
+    # body rules, with markup from the services' own page templates
+    (
+        "Code",
+        {},
+        '<footer class="page-footer" role="group">\n\t<div class="left-links">\n'
+        '\t\t\t<a target="_blank" href="https://about.gitea.com">Powered by Gitea</a>',
+        "gitea",
+    ),
+    ("Code", {}, '<script type="application/json" id="global-window-config">{}</script>', "gitea"),
+    (
+        "Code",
+        {},
+        '<footer class="page-footer">\n<div class="left-links">\n'
+        '<a target="_blank" href="https://forgejo.org">Powered by Forgejo</a>',
+        "forgejo",
+    ),
+    (
+        "Tower/Login",
+        {},
+        '<link type="text/css" rel="stylesheet" href="/webGui/styles/default-cases.css?v=1">',
+        "unraid",
+    ),
+    ("Docs", {}, '<meta name="author" content="The Paperless-ngx Team">', "paperless-ngx"),
+    ("Docs", {}, "<body><pngx-root>", "paperless-ngx"),
+    ("Dashboards", {}, "<script nonce=x>\n      window.grafanaBootData = {", "grafana"),
+    ("Start | Notes", {}, "<link rel='icon' href='/_assets/favicons/favicon-32x32.png'>", "wikijs"),
+    (
+        None,
+        {},
+        '<script type="text/javascript" src="/pve2/js/pvemanagerlib.js?ver=8.1.4"></script>',
+        "proxmox-ve",
+    ),
+    (None, {}, '<link href="../cockpit/static/login.css" rel="stylesheet">', "cockpit"),
 ]
 
 
@@ -43,6 +76,34 @@ def test_title_wins_over_body_of_a_dashboard_that_lists_other_services():
     body = "<a>Grafana</a> <a>AdGuard Home</a> <span>Wiki.js</span> paperless-ngx"
     fp, reason = fpmod.match_passive(SHIPPED, "Heimdall", {}, body)
     assert (fp.id, reason) == ("heimdall", "title")
+
+
+def test_a_page_that_only_mentions_services_is_none_of_them():
+    body = (
+        "<h1>Homelab documentation</h1><p>Our servers: Unraid as NAS, Gitea for code, Forgejo as a"
+        " mirror, Wiki.js (wikijs) for notes, paperless-ngx for letters, AdGuard Home for DNS, the"
+        " grafana-app and window.grafanaBootData, pve-manager and PVE.UIOptions on the hosts, files under"
+        " cockpit/static/ and /webGui/.</p>"
+    )
+    assert fpmod.match_passive(SHIPPED, "Homelab documentation", {}, body) is None
+
+
+def test_usual_ports_of_the_shipped_services_are_scanned_by_default():
+    from scoutkeep.settings import DEFAULT_PORTS
+
+    for fp in SHIPPED:
+        assert fp.ports, fp.id
+        assert set(fp.ports) <= set(DEFAULT_PORTS), (fp.id, sorted(set(fp.ports) - set(DEFAULT_PORTS)))
+    # Nginx Proxy Manager, Node-RED, Immich, Uptime Kuma, Homarr, PBS, Cockpit, Plex
+    assert {81, 1880, 2283, 3001, 7575, 8007, 9090, 32400} <= set(DEFAULT_PORTS)
+
+
+def test_ports_are_checked():
+    fp = fpmod.parse({"id": "x", "name": "X", "ports": [8080, "81"], "match": [{"title": "X"}]})
+    assert fp.ports == [8080, 81]
+    for bad in ([0], ["http"], 80, [70000]):
+        with pytest.raises(ValueError, match="ports"):
+            fpmod.parse({"id": "x", "name": "X", "ports": bad, "match": [{"title": "X"}]})
 
 
 def test_rule_needs_all_keys_of_one_entry():

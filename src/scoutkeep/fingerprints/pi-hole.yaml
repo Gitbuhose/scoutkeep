@@ -2,6 +2,7 @@ id: pi-hole
 name: Pi-hole
 icon: pi-hole
 category: Network
+ports: [80]
 match:
   - title: "Pi-hole"
 probe:

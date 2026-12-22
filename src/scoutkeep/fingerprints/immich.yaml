@@ -2,6 +2,7 @@ id: immich
 name: Immich
 icon: immich
 category: Media
+ports: [2283]
 match:
   - title: "^Immich$"
 probe:

@@ -2,6 +2,6 @@ id: wikijs
 name: Wiki.js
 icon: wikijs
 category: Documents
+ports: [3000]
 match:
-  - body: "Wiki\\.js"
-  - body: "wikijs"
+  - body: '<meta name="generator" content="Wiki\.js|(?:href|src|content)=["'']/_assets/favicons/'

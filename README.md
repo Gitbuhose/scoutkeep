@@ -12,7 +12,8 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
 ## What it does
 
 - **Scan ranges:** CIDR, spans and single addresses, with exclusions and a port list
-  (default 80, 443, 3000, 5000, 8000, 8006, 8080, 8096, 8123, 8443, 9000, 9443).
+  (default: the usual ports of the known services, 80, 81, 443, 1880, 2283, 3000, 3001, 5000, 5001,
+  7575, 8000, 8006, 8007, 8080, 8096, 8123, 8443, 9000, 9001, 9090, 9443, 32400).
 - **Discovery:** TCP connect (no root, no `NET_RAW`, works with hosts that block ping), then the
   HTTP(S) start page: title, Server header, favicon. Self-signed certificates are accepted (only
   reading). Redirects are followed on the same host only.
@@ -20,6 +21,8 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
   Jellyfin, Vaultwarden, Paperless-ngx, Wiki.js, Grafana, Portainer, ...), one YAML file each in
   [`src/scoutkeep/fingerprints`](src/scoutkeep/fingerprints); own ones in
   `/var/lib/scoutkeep/fingerprints`. Unknown services show up as "Web service on IP:port".
+  Probes (extra requests such as `/api/health`) are sent only to new services that nothing else
+  recognised, at most one every 2 s per host, and repeated only after 7 days or when the page changed.
 - **Suggestions instead of automatism:** new finds land under *Newly discovered*: accept (name,
   category, address, icon), later, or never again. Tiles can be added by hand, too.
 - **Dashboard:** tiles by category, drag and drop, online status per tile, gone services turn grey
@@ -150,6 +153,8 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
 - **Fingerabdrücke** für rund 30 bekannte Dienste, je eine YAML-Datei in
   [`src/scoutkeep/fingerprints`](src/scoutkeep/fingerprints); eigene in
   `/var/lib/scoutkeep/fingerprints`. Unbekannte erscheinen als „Webdienst auf IP:Port“.
+  Sonden (zusätzliche Anfragen wie `/api/health`) gehen nur an neue Dienste, die sonst nichts
+  erkannt hat, höchstens eine alle 2 s je Host, und erst nach 7 Tagen oder geänderter Seite erneut.
 - **Vorschläge statt Automatik:** Neues landet unter *Neu entdeckt*: übernehmen (Name, Kategorie,
   Adresse, Icon), später oder nie wieder. Kacheln lassen sich auch von Hand anlegen.
 - **Dashboard:** Kacheln nach Kategorien, Drag & Drop, Online-Status je Kachel, verschwundene

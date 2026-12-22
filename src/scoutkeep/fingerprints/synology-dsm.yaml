@@ -2,6 +2,7 @@ id: synology-dsm
 name: Synology DSM
 icon: synology-dsm
 category: Storage
+ports: [5000, 5001]
 match:
   - title: "Synology"
   - body: "SYNO\\.SDS"
