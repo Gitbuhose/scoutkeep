@@ -308,6 +308,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         new_count = ctx.pop("new_count", None)
         if new_count is None and s is not None and user is not None:
             new_count = len([x for x in new_services(s) if x.state == "new"])
+        # what the page shows, for the live stream of a tab that was loaded in the background
+        state = state_token(s, progress=name == "scans.html") if s is not None and name[0] != "_" else ""
         resp = templates.TemplateResponse(
             request,
             name,
@@ -319,6 +321,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "user": user,
                 "new_count": new_count,
                 "path": request.url.path,
+                "state": state,
                 **ctx,
             },
         )

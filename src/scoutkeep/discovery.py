@@ -147,9 +147,13 @@ def update_service(svc: Service, f: Finding) -> None:
     svc.scheme, svc.status_code, svc.title = h.scheme, h.status, h.title
     svc.server = (h.headers.get("server") or "")[:255] or None
     svc.redirect = h.redirect[:500] if h.redirect else None
-    if f.fingerprint is not None or not f.probes_skipped:  # skipped: keep what the probes found
+    # probes skipped: keep what they found before, but not a passive hit the page no longer gives
+    kept = f.fingerprint is None and f.probes_skipped and (svc.match_reason or "").startswith("path:")
+    if not kept:
         svc.fingerprint = f.fingerprint.id if f.fingerprint else None
         svc.match_reason = f.reason[:255] if f.reason else None
+    if f.fingerprint is None and not f.probed and not f.probes_skipped:
+        svc.probed_at = None  # the probes broke off: try again at the next scan
     if h.favicon:
         svc.favicon, svc.favicon_type = h.favicon, h.favicon_type
 

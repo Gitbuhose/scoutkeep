@@ -119,6 +119,34 @@ def test_accepted_and_ignored_services_are_not_probed(http_server):
     assert [p for _, p in log if p not in ("/", "/favicon.ico")] == []
 
 
+def test_what_is_kept_when_the_probes_are_skipped():
+    from scoutkeep.scanner import fingerprints as fpmod
+
+    then = utcnow() - timedelta(days=1)
+    with db.session() as s, s.begin():
+        s.add(Service(host="192.0.2.1", port=80, fingerprint="grafana", match_reason="path:/api/health"))
+        s.add(Service(host="192.0.2.2", port=80, fingerprint="own", match_reason="body"))
+        s.add(Service(host="192.0.2.3", port=80, fingerprint="own", match_reason="body", probed_at=then))
+    skipped = [web("192.0.2.1", 80, "Login"), web("192.0.2.2", 80, "Login")]
+    for f in skipped:
+        f.probes_skipped = True
+    broken = web("192.0.2.3", 80, "Login")  # probes neither skipped nor run to the end
+    unknown = fpmod.parse({"id": "x", "name": "X", "match": [{"title": "^Login$"}]})
+    passive = web("192.0.2.1", 80, "Login", unknown)
+    with db.session() as s, s.begin():
+        discovery.record(s, ScanResult(findings=[*skipped, broken]))
+    with db.session() as s:
+        svcs = {x.host: x for x in s.scalars(select(Service))}
+        assert svcs["192.0.2.1"].fingerprint == "grafana"  # found by a probe: kept
+        assert svcs["192.0.2.2"].fingerprint is None  # a passive hit the page no longer gives
+        assert svcs["192.0.2.3"].probed_at is None  # probe again at the next scan
+    with db.session() as s, s.begin():
+        discovery.record(s, ScanResult(findings=[passive]))
+    with db.session() as s:
+        svc = s.scalars(select(Service).where(Service.host == "192.0.2.1")).one()
+        assert (svc.fingerprint, svc.match_reason) == ("x", None)
+
+
 def test_scan_without_range_fails_readably():
     with db.session() as s, s.begin():
         run_id = discovery.request_scan(s).id

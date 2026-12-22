@@ -39,6 +39,7 @@ def quick_probes(monkeypatch):
     from scoutkeep.scanner import core
 
     monkeypatch.setattr(core, "PROBE_GAP", 0)
+    monkeypatch.setattr(core, "PROBE_GAP_SLOW", 0)
 
 
 # --- small HTTP servers on 127.0.0.1 for scanner tests ------------------------------------------

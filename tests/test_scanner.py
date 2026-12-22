@@ -229,6 +229,7 @@ def test_probes_to_one_host_are_spaced(monkeypatch, http_server):
     import scoutkeep.scanner.core as core
 
     monkeypatch.setattr(core, "PROBE_GAP", 0.2)
+    monkeypatch.setattr(core, "PROBE_GAP_SLOW", 0.2)
     log: list = []
     port = http_server({"/": (200, {}, page("Login"))}, log=log)
     port2 = http_server({"/": (200, {}, page("Login"))}, log=log)
@@ -244,6 +245,7 @@ def test_an_unknown_service_gets_the_shipped_probes_spaced(monkeypatch, http_ser
     import scoutkeep.scanner.core as core
 
     monkeypatch.setattr(core, "PROBE_GAP", 0.05)
+    monkeypatch.setattr(core, "PROBE_GAP_SLOW", 0.05)
     log: list = []
     port = http_server({"/": (200, {}, page("Index of /"))}, log=log)
     run(["127.0.0.1"], [port], FPS, rate=0)
@@ -252,6 +254,28 @@ def test_an_unknown_service_gets_the_shipped_probes_spaced(monkeypatch, http_ser
     assert paths[:2] == ["/", "/favicon.ico"] and len(paths) == 2 + rules
     times = [t for t, p in log[2:]]
     assert all(b - a >= 0.04 for a, b in zip(times, times[1:], strict=False))
+
+
+def test_probes_never_fill_the_crowdsec_bucket(monkeypatch, http_server):
+    """CrowdSec http-probing, time scaled by 1/100: leaky bucket, capacity 10, one out every 0.1 s,
+    distinct paths answered with 404/403/400. 14 probe rules on a service whose start page is a 404."""
+    import scoutkeep.scanner.core as core
+
+    monkeypatch.setattr(core, "PROBE_GAP", 0.02)
+    monkeypatch.setattr(core, "PROBE_GAP_SLOW", 0.1)
+    log: list = []
+    port = http_server({}, log=log)  # everything 404, also / and /favicon.ico
+    run(["127.0.0.1"], [port], [probe_fp(f"p{i:02}", f"/probe{i}") for i in range(14)], rate=0)
+    assert len(log) == 16
+    level, seen, top, prev = 0.0, set(), 0.0, log[0][0]
+    for t, path in log:
+        level = max(0.0, level - (t - prev) / 0.1)
+        prev = t
+        if path not in seen and path != "/favicon.ico":  # CrowdSec does not count static files
+            seen.add(path)
+            level += 1
+            top = max(top, level)
+    assert top <= 10
 
 
 def test_probes_for_the_port_come_first(http_server):

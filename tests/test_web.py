@@ -424,6 +424,15 @@ def test_favicon_of_a_suggestion_needs_login():
         assert c.get(f"/icons/service/{sid}").status_code == 200
 
 
+def test_pages_carry_the_state_the_live_stream_compares_with():
+    from scoutkeep.web.app import state_token
+
+    with client() as c:
+        page = c.get("/").text
+        with db.session() as s:
+            assert f'<body data-state="{state_token(s)}">' in page
+
+
 def test_dashboard_events_ignore_scan_progress():
     from scoutkeep import discovery
     from scoutkeep.web.app import state_token

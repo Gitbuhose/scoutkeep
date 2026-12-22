@@ -42,7 +42,12 @@ HTTP_CONCURRENCY = 16
 HTTP_DEADLINE = 20.0
 FAVICON_DEADLINE = 10.0
 PROBE_DEADLINE = 10.0  # one probe request; a service that hangs on one is not probed further
-PROBE_GAP = 2.0  # seconds between two probe requests to the same host
+# Probe requests to one host: the first PROBE_BURST PROBE_GAP apart, then PROBE_GAP_SLOW apart. CrowdSec
+# "http-probing" is a leaky bucket (capacity 10, one out every 10 s, distinct paths with 404/403/400):
+# a burst of 4 plus one request per 10 s afterwards never fills it, however many probe rules exist.
+PROBE_GAP = 2.0
+PROBE_BURST = 4
+PROBE_GAP_SLOW = 10.0
 MAX_CONCURRENCY = 256  # stays well below the usual limit of 1024 open files
 USER_AGENT = "ScoutKeep (service discovery; self-hosted)"
 
@@ -369,7 +374,7 @@ async def probe_all(
     stop: asyncio.Event,
 ) -> None:
     """Probes for web services nothing recognised: hosts in parallel, one request at a time per host,
-    PROBE_GAP apart. skip: (host, port) -> None (never probe: accepted or ignored) or the page_key
+    paced (see PROBE_GAP). skip: (host, port) -> None (never probe: accepted or ignored) or the page_key
     of the last probing (probe again only if the page changed)."""
     todo: dict[str, list[Finding]] = {}
     for f in findings:
@@ -382,15 +387,16 @@ async def probe_all(
         todo.setdefault(f.host, []).append(f)
 
     async def host(items: list[Finding]) -> None:
-        last = 0.0
+        last = time.monotonic()  # the start page and favicon were just loaded
+        sent = 0
 
         async def pace() -> None:
-            nonlocal last
-            delay = last + PROBE_GAP - time.monotonic()
+            nonlocal last, sent
+            delay = last + (PROBE_GAP if sent < PROBE_BURST else PROBE_GAP_SLOW) - time.monotonic()
             if delay > 0:
                 await asyncio.sleep(delay)
             await limiter.wait()
-            last = time.monotonic()
+            last, sent = time.monotonic(), sent + 1
 
         async with sem:
             for f in items:

@@ -73,3 +73,32 @@ def test_worker_writes_heartbeat():
     worker.beat(started_at=datetime(2026, 1, 1))
     with db.get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM worker_heartbeat")).scalar() == 1
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected_ports", "expected_concurrency"),
+    [
+        # the old defaults, untouched: they become the new ones
+        ([80, 443, 3000, 5000, 8000, 8006, 8080, 8096, 8123, 8443, 9000, 9443], None, 128),
+        # a list someone changed stays as it is
+        ([80, 443, 8080], [80, 443, 8080], 128),
+    ],
+)
+def test_migration_0003_brings_old_default_ports_up_to_date(stored, expected_ports, expected_concurrency):
+    import json
+
+    from alembic import command
+
+    from scoutkeep.settings import DEFAULT_PORTS, load_scan
+
+    with db.get_engine().begin() as conn:
+        command.upgrade(db.alembic_config(conn), "0002")
+    old = {"ranges": [{"name": "lan", "spec": "192.0.2.0/24"}], "exclusions": [], "ports": stored}
+    old |= {"concurrency": 64, "rate": 200, "timeout": 1.0}
+    with db.get_engine().begin() as conn:
+        conn.execute(text("INSERT INTO setting VALUES ('scan', :v)"), {"v": json.dumps(old)})
+    db.migrate()
+    with db.session() as s:
+        cfg = load_scan(s)
+    assert cfg.ports == (expected_ports or DEFAULT_PORTS)
+    assert cfg.concurrency == expected_concurrency and cfg.ranges[0].spec == "192.0.2.0/24"

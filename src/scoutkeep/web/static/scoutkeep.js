@@ -11,15 +11,17 @@
     // (how things are now) refreshes the page if something changed while it was in the background.
     var scope = document.getElementById("scan-status") ? "scans" : "dashboard";
     var es = null;
-    var last = null; // the state token of the last event
+    // the state token of what the page shows: from the page itself, then from the last event
+    var last = document.body.dataset.state ? JSON.stringify(document.body.dataset.state) : null;
     function open() {
       if (es) return;
       es = new EventSource("/events?scope=" + scope);
       es.addEventListener("changed", function (ev) {
-        var changed = last !== null && ev.data !== last;
-        last = ev.data;
-        if (!changed) return;
+        if (last === null) last = ev.data;
+        if (ev.data === last) return;
+        // nothing is reloaded while editing; the change stays unseen until the next event or tab switch
         if (document.querySelector(".editing") || document.querySelector("dialog[open]")) return;
+        last = ev.data;
         if (window.htmx) window.htmx.trigger(document.body, "sk-changed");
       });
     }

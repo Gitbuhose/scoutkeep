@@ -28,9 +28,9 @@ probe:                      # active: extra requests, only when nothing matched 
   title before the body of the page could match one of the services it lists.
 - Body rules look for markup (an element, a script variable, an asset path, a footer link), never
   for the bare name: a wiki page that mentions "Gitea" is not a Gitea.
-- Probes are extra requests. They only go to new services that no rule recognised, one request at a
-  time per host with 2 s in between, the probes of services whose `ports` list the port first, and
-  they are repeated only after 7 days or when title or Server header changed.
+- Probes are extra requests. They only go to new (or "later") services that no rule recognised, one
+  request at a time per host (2 s apart, after four 10 s apart), the probes of services whose
+  `ports` list the port first, and again only after 7 days or when title or Server header changed.
 - The default port list of ScoutKeep holds the `ports` of every shipped file (a test checks that).
 - The shipped rules come from the services' usual pages and have not all been checked against a
   running instance yet. A fix or a new service is welcome as a pull request (one file, plus a test in
