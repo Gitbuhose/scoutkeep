@@ -320,6 +320,8 @@ async def probe(
             return None, False
         if pace is not None:
             await pace()
+            if stop is not None and stop.is_set():
+                return None, False
         try:
             resp, raw = await asyncio.wait_for(_get(client, urljoin(base, rule.path)), PROBE_DEADLINE)
         except TimeoutError:
@@ -393,8 +395,9 @@ async def probe_all(
         async def pace() -> None:
             nonlocal last, sent
             delay = last + (PROBE_GAP if sent < PROBE_BURST else PROBE_GAP_SLOW) - time.monotonic()
-            if delay > 0:
-                await asyncio.sleep(delay)
+            if delay > 0:  # a cancel or the worker stopping ends the wait at once
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), delay)
             await limiter.wait()
             last, sent = time.monotonic(), sent + 1
 

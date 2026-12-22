@@ -424,13 +424,15 @@ def test_favicon_of_a_suggestion_needs_login():
         assert c.get(f"/icons/service/{sid}").status_code == 200
 
 
-def test_pages_carry_the_state_the_live_stream_compares_with():
+def test_pages_carry_the_state_the_live_stream_compares_with(admin):
     from scoutkeep.web.app import state_token
 
-    with client() as c:
-        page = c.get("/").text
-        with db.session() as s:
-            assert f'<body data-state="{state_token(s)}">' in page
+    with db.session() as s:
+        dash, scans = state_token(s), state_token(s, progress=True)
+    assert f'<body data-state="{dash}">' in admin.get("/").text
+    assert f'<body data-state="{scans}">' in admin.get("/scans").text
+    admin.post("/logout", headers={"origin": "http://testserver"})
+    assert '<body data-state="">' in admin.get("/login").text  # nothing to learn for outsiders
 
 
 def test_dashboard_events_ignore_scan_progress():

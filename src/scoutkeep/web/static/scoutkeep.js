@@ -13,18 +13,29 @@
     var es = null;
     // the state token of what the page shows: from the page itself, then from the last event
     var last = document.body.dataset.state ? JSON.stringify(document.body.dataset.state) : null;
+    var pending = null; // a change that came while a dialog was open
+    function refresh(token) {
+      last = token;
+      pending = null;
+      if (window.htmx) window.htmx.trigger(document.body, "sk-changed");
+    }
     function open() {
       if (es) return;
       es = new EventSource("/events?scope=" + scope);
       es.addEventListener("changed", function (ev) {
         if (last === null) last = ev.data;
         if (ev.data === last) return;
-        // nothing is reloaded while editing; the change stays unseen until the next event or tab switch
-        if (document.querySelector(".editing") || document.querySelector("dialog[open]")) return;
-        last = ev.data;
-        if (window.htmx) window.htmx.trigger(document.body, "sk-changed");
+        // nothing is reloaded under an open dialog (e.g. the search); that waits until it closes
+        if (document.querySelector(".editing") || document.querySelector("dialog[open]")) {
+          pending = ev.data;
+          return;
+        }
+        refresh(ev.data);
       });
     }
+    document.addEventListener("close", function (ev) {
+      if (pending !== null && ev.target.tagName === "DIALOG") refresh(pending);
+    }, true);
     function close() {
       if (es) { es.close(); es = null; }
     }

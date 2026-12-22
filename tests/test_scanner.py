@@ -278,6 +278,21 @@ def test_probes_never_fill_the_crowdsec_bucket(monkeypatch, http_server):
     assert top <= 10
 
 
+def test_cancel_does_not_wait_for_the_next_probe(monkeypatch, http_server):
+    import scoutkeep.scanner.core as core
+
+    monkeypatch.setattr(core, "PROBE_GAP", 30)
+    log: list = []
+    port = http_server({"/": (200, {}, page("Login"))}, log=log)
+    start = time.monotonic()
+    result = run(
+        ["127.0.0.1"], [port], [probe_fp("a", "/a")], rate=0,
+        cancelled=lambda: time.monotonic() - start > 0.5, progress_every=0.1,
+    )  # fmt: skip
+    assert result.cancelled and time.monotonic() - start < 2
+    assert "/a" not in [p for _, p in log]
+
+
 def test_probes_for_the_port_come_first(http_server):
     log: list = []
     routes = {"/": (200, {}, page("Login")), "/b": (200, {}, b"")}
