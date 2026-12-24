@@ -12,6 +12,10 @@
     <datalist id="category-list">{% for c in form.categories %}<option value="{{ c }}">{% endfor %}</datalist>
   </label>
   <label>{{ t("Address") }}<input type="url" name="url" value="{{ form.url }}" required maxlength="500"></label>
+  <label>{{ t("Subdomain (optional)") }}
+    <input type="text" name="public_url" value="{{ form.public_url }}" maxlength="500" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="wiki.example.com" aria-describedby="public-url-hint">
+  </label>
+  <p class="hint" id="public-url-hint">{{ t("If set, the tile opens the subdomain, otherwise the address above. The status check always uses the address above.") }}</p>
   <fieldset class="icons">
     <legend>{{ t("Icon") }}</legend>
     <div class="icon-choices">

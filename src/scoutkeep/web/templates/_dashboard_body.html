@@ -65,7 +65,7 @@
       </span>
     </div>
     {% else %}
-    <a class="tile{% if it.online is false %} off{% elif it.online is none %} unknown{% endif %}" href="{{ it.url }}" target="_blank" rel="noopener" title="{{ it.title }}" data-tile="{{ it.id }}" data-name="{{ it.name }}" data-url="{{ it.url }}">
+    <a class="tile{% if it.online is false %} off{% elif it.online is none %} unknown{% endif %}" href="{{ it.url }}" target="_blank" rel="noopener" title="{{ it.title }}" data-tile="{{ it.id }}" data-name="{{ it.name }}" data-url="{{ it.search }}">
       {{ icon(it.icon, it.initials, it.color, it.tint, dot=True) }}
       <span class="name">{{ it.name }}</span>
       <span class="state">{{ it.status }}</span>

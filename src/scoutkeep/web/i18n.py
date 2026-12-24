@@ -125,6 +125,14 @@ DE = {
     "This is how the tile will look": "So soll die Kachel aussehen",
     "Category": "Kategorie",
     "Address": "Adresse",
+    "Subdomain (optional)": "Subdomain (optional)",
+    "If set, the tile opens the subdomain, otherwise the address above. The status check always uses the address above.": (
+        "Ist sie eingetragen, öffnet die Kachel die Subdomain, sonst die Adresse oben. "
+        "Der Status-Check nutzt immer die Adresse oben."
+    ),
+    "The subdomain is not a valid address, e.g. wiki.example.com.": (
+        "Die Subdomain ist keine gültige Adresse, z. B. wiki.example.com."
+    ),
     "Icon": "Icon",
     "Collection": "Sammlung",
     "Favicon": "Favicon",

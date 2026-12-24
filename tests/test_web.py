@@ -6,10 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from scoutkeep import auth, db, worker
+from scoutkeep import auth, db, discovery, worker
 from scoutkeep.models import Category, ScanRun, Service, Tile
 from scoutkeep.settings import load_scan
-from scoutkeep.web.app import create_app
+from scoutkeep.web.app import create_app, state_token
 
 PASSWORD = "secret-password"
 
@@ -451,3 +451,62 @@ def test_dashboard_events_ignore_scan_progress():
     with db.session() as s:
         assert state_token(s) == dash
         assert state_token(s, progress=True) != scans
+
+
+def test_subdomain_of_a_tile_is_opened_first(admin):
+    sid = add_service()
+    ip = "http://192.0.2.10:3000/"
+    assert 'name="public_url" value=""' in admin.get(f"/discovered?accept={sid}").text
+    form = {"name": "Grafana", "category": "Monitoring", "url": ip}
+    admin.post(f"/discovered/{sid}/accept", data={**form, "public_url": " grafana.example.com "})
+    with db.session() as s:
+        tile = s.scalars(select(Tile)).one()
+        tid = tile.id
+        assert (tile.url, tile.public_url) == (ip, "https://grafana.example.com")  # bare name: https
+        assert discovery.tile_target(tile) == ("192.0.2.10", 3000)
+    page = admin.get("/").text
+    assert 'href="https://grafana.example.com"' in page and f'href="{ip}"' not in page
+    assert f'data-url="https://grafana.example.com {ip}"' in page  # the search finds both
+    assert 'value="https://grafana.example.com"' in admin.get(f"/tiles/{tid}/edit").text
+    # taken out again: back to the IP address
+    admin.post(f"/tiles/{tid}", data={**form, "public_url": ""})
+    page = admin.get("/").text
+    assert f'href="{ip}"' in page and "grafana.example.com" not in page
+
+
+def test_status_check_of_a_hand_made_tile_ignores_the_subdomain(admin):
+    data = {"name": "NAS", "category": "Storage", "url": "http://192.0.2.5:5000/"}
+    admin.post("/tiles", data={**data, "public_url": "http://nas.example.com:8443/login"})
+    with db.session() as s:
+        tile = s.scalars(select(Tile)).one()
+        assert tile.link == "http://nas.example.com:8443/login"
+        assert discovery.tile_target(tile) == ("192.0.2.5", 5000)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "javascript:alert(1)",
+        "javascript://x/%0aalert(1)",
+        "ftp://a.example.com",
+        "https://",
+        "a b",
+        "x" * 500,
+    ],
+)
+def test_bad_subdomain_is_refused(admin, bad):
+    data = {"name": "NAS", "category": "Storage", "url": "http://192.0.2.5:5000/", "public_url": bad}
+    r = admin.post("/tiles", data=data)
+    assert r.headers["location"].startswith("/tiles/new?error=")
+    assert "The subdomain is not a valid address" in admin.get(r.headers["location"]).text
+    with db.session() as s:
+        assert s.scalars(select(Tile)).first() is None
+
+
+def test_open_dashboards_notice_a_new_subdomain(admin):
+    admin.post("/tiles", data={"name": "NAS", "category": "Storage", "url": "http://192.0.2.5/"})
+    with db.session() as s, s.begin():
+        before = state_token(s)
+        s.scalars(select(Tile)).one().public_url = "https://nas.example.com"
+        s.flush()
+        assert state_token(s) != before
