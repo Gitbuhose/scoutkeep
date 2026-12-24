@@ -57,7 +57,8 @@ jobs:
           docker run -d --name svc --network sk-lan --ip 198.51.100.20 python:3.13-slim python -m http.server 8000
           mkdir data && sudo chown 10001:10001 data
           docker compose up -d --build --wait
-          echo "host reaches the macvlan container: $(curl -s -m 3 -o /dev/null -w yes http://198.51.100.20:8000/ || echo no)"
+          if curl -s -m 3 -o /dev/null http://198.51.100.20:8000/; then r=yes; else r=no; fi
+          echo "host reaches the macvlan container: $r"
           echo "worker on the default bridge finds it:"
           docker run --rm --network scoutkeep_default scoutkeep:local scoutkeep-scan 198.51.100.20 --ports 8000 --timeout 2
           docker compose exec -T worker scoutkeep-scan 198.51.100.20 --ports 8000 --json | tee /tmp/scan.json
