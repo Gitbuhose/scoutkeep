@@ -141,6 +141,9 @@ class Tile(Base):
 
     icon_kind: lib (icon_ref = slug in the dashboard-icons collection), favicon (the service's),
     letter (initials on the category colour).
+
+    url is where the service was found (scanner and status check use it), public_url an optional
+    second address, e.g. a subdomain on a reverse proxy; if set, the tile opens that one.
     """
 
     __tablename__ = "tile"
@@ -148,6 +151,7 @@ class Tile(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(100))
     url: Mapped[str] = mapped_column(String(500))
+    public_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     category_id: Mapped[int] = mapped_column(ForeignKey("category.id"))
     position: Mapped[int] = mapped_column(Integer, default=0)
     icon_kind: Mapped[str] = mapped_column(String(16), default="letter")
@@ -164,3 +168,8 @@ class Tile(Base):
 
     category: Mapped[Category] = relationship(back_populates="tiles")
     service: Mapped[Service | None] = relationship(back_populates="tile")
+
+    @property
+    def link(self) -> str:
+        """What a click on the tile opens."""
+        return self.public_url or self.url

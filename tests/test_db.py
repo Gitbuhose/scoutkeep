@@ -9,6 +9,7 @@ from sqlalchemy import inspect, text
 
 from scoutkeep import db, worker
 from scoutkeep.config import get_settings
+from scoutkeep.models import Tile
 
 TEST_DB = os.environ.get("SCOUTKEEP_TEST_DATABASE_URL", "")
 sqlite_only = pytest.mark.skipif(bool(TEST_DB), reason="SQLite only")
@@ -102,3 +103,21 @@ def test_migration_0003_brings_old_default_ports_up_to_date(stored, expected_por
         cfg = load_scan(s)
     assert cfg.ports == (expected_ports or DEFAULT_PORTS)
     assert cfg.concurrency == expected_concurrency and cfg.ranges[0].spec == "192.0.2.0/24"
+
+
+def test_migration_0004_keeps_the_tiles():
+    from alembic import command
+
+    with db.get_engine().begin() as conn:
+        command.upgrade(db.alembic_config(conn), "0003")
+        conn.execute(text("INSERT INTO category (id, name, position) VALUES (1, 'Network', 0)"))
+        conn.execute(
+            text(
+                "INSERT INTO tile (id, name, url, category_id, position, icon_kind, created_at) "
+                "VALUES (1, 'Router', 'https://192.0.2.1/', 1, 0, 'letter', '2026-01-01 00:00:00')"
+            )
+        )
+    db.migrate()
+    with db.session() as s:
+        tile = s.get(Tile, 1)
+        assert (tile.name, tile.public_url, tile.link) == ("Router", None, "https://192.0.2.1/")

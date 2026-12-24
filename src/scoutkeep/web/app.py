@@ -88,13 +88,14 @@ def tile_view(tile: Tile, cat_index: int, f: Fmt) -> dict:
         status = f.t("asleep {ago}", ago=f.ago(tile.last_seen)) if tile.last_seen else f.t("not reachable")
     else:
         status = f.t("not checked yet")
-    title = tile.url
+    title = f"{tile.public_url} · {tile.url}" if tile.public_url else tile.url
     if tile.latency_ms is not None and tile.online:
         title += f" · {f.num(tile.latency_ms, 0)} ms"
     return {
         "id": tile.id,
         "name": tile.name,
-        "url": tile.url,
+        "url": tile.link,
+        "search": f"{tile.public_url} {tile.url}" if tile.public_url else tile.url,
         "icon": icon,
         "initials": initials(tile.name),
         "color": col,
@@ -242,7 +243,9 @@ def state_token(s: Session, progress: bool = False) -> str:
     """Changes whenever something on screen should change; the events stream compares it. The
     progress of a running scan only counts for the Scans page (progress=True)."""
     new = s.scalar(select(func.count()).select_from(Service).where(Service.state == "new"))
-    tiles = s.execute(select(Tile.id, Tile.online, Tile.category_id, Tile.position, Tile.name)).all()
+    tiles = s.execute(
+        select(Tile.id, Tile.online, Tile.category_id, Tile.position, Tile.name, Tile.url, Tile.public_url)
+    ).all()
     run = discovery.active_run(s)
     last = s.scalar(select(func.max(ScanRun.id)).where(ScanRun.kind == "full"))
     w = worker_status()["running"]
@@ -418,6 +421,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             "name": v["suggested_name"],
             "category": v["category"],
             "url": svc.url,
+            "public_url": "",
             "icon_kind": "lib" if v["icon_slug"] else ("favicon" if v["favicon"] else "letter"),
             "icon_ref": v["icon_slug"] or "",
             "favicon": v["favicon"],
@@ -461,6 +465,21 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             icon_kind, ref = "letter", None
         return name, url, icon_kind, ref
 
+    def clean_public_url(text: str) -> str | None:
+        """The optional subdomain of a tile; a bare name (wiki.example.com) means https."""
+        text = text.strip()
+        if not text:
+            return None
+        url = text if "://" in text else f"https://{text}"
+        try:
+            u = urlsplit(url)
+            ok = u.scheme in ("http", "https") and bool(u.hostname) and (u.port is None or u.port > 0)
+        except ValueError:  # e.g. a port that is not a number
+            ok = False
+        if not ok or len(url) > 500 or any(c.isspace() for c in url):
+            raise ValueError("The subdomain is not a valid address, e.g. wiki.example.com.")
+        return url
+
     def append_position(s: Session, cat: Category) -> int:
         return (s.scalar(select(func.max(Tile.position)).where(Tile.category_id == cat.id)) or 0) + 1
 
@@ -471,6 +490,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         name: str = Form(""),
         category: str = Form(""),
         url: str = Form(""),
+        public_url: str = Form(""),
         icon_kind: str = Form("letter"),
         icon_ref: str = Form(""),
     ):
@@ -481,6 +501,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 return Response(status_code=404)
             try:
                 name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
+                public = clean_public_url(public_url)
             except ValueError as e:
                 return back(f"/discovered?accept={service_id}", error=str(e))
             if svc.tile is None:
@@ -488,6 +509,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 tile = Tile(
                     name=name,
                     url=url,
+                    public_url=public,
                     category=cat,
                     position=append_position(s, cat),
                     icon_kind=icon_kind,
@@ -574,6 +596,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "name": "",
                 "category": t("Tools"),
                 "url": "https://",
+                "public_url": "",
                 "icon_kind": "letter",
                 "icon_ref": "",
                 "favicon": None,
@@ -588,6 +611,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         name: str = Form(""),
         category: str = Form(""),
         url: str = Form(""),
+        public_url: str = Form(""),
         icon_kind: str = Form("letter"),
         icon_ref: str = Form(""),
     ):
@@ -595,6 +619,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             require_admin(request, s)
             try:
                 name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
+                public = clean_public_url(public_url)
             except ValueError as e:
                 return back("/tiles/new", error=str(e))
             if icon_kind == "favicon":
@@ -603,6 +628,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             tile = Tile(
                 name=name,
                 url=url,
+                public_url=public,
                 category=cat,
                 position=append_position(s, cat),
                 icon_kind=icon_kind,
@@ -632,6 +658,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "name": tile.name,
                 "category": tile.category.name,
                 "url": tile.url,
+                "public_url": tile.public_url or "",
                 "icon_kind": tile.icon_kind,
                 "icon_ref": tile.icon_ref or "",
                 "favicon": f"/icons/service/{tile.service_id}"
@@ -650,6 +677,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         name: str = Form(""),
         category: str = Form(""),
         url: str = Form(""),
+        public_url: str = Form(""),
         icon_kind: str = Form("letter"),
         icon_ref: str = Form(""),
     ):
@@ -660,12 +688,14 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 return Response(status_code=404)
             try:
                 name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
+                public = clean_public_url(public_url)
             except ValueError as e:
                 return back(f"/tiles/{tile_id}/edit", error=str(e))
             if icon_kind == "favicon" and not (tile.service and tile.service.favicon_type):
                 icon_kind = "letter"
             old_cat = tile.category
             tile.name, tile.url, tile.icon_kind, tile.icon_ref = name, url, icon_kind, ref
+            tile.public_url = public
             cat = get_category(s, category)
             if cat.id != old_cat.id:
                 tile.category, tile.position = cat, append_position(s, cat)
