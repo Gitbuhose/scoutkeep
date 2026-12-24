@@ -66,15 +66,23 @@ cd scoutkeep/deploy/docker
 docker compose up -d --build
 ```
 
-The UI is on port 8080. Data lives in the volume `scoutkeep-data`.
+The UI is on port 8080. Data lives in the volume `scoutkeep-data`. Own values go to
+`deploy/docker/.env` (template: [`env.example`](deploy/docker/env.example)): `SK_DATA=./data` keeps
+the data in the folder `deploy/docker/data` instead (for a backup that saves folders; create it first
+with `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` changes the port.
 
-The worker needs a route into the networks it scans. Three ways, see the comments in
-[`compose.yaml`](deploy/docker/compose.yaml):
+The worker needs a route into the networks it scans. Three ways:
 
-1. **Default bridge:** the container scans through the Docker host. Works if the host can reach the
-   networks; the services see the host's IP.
-2. **macvlan/ipvlan with a fixed IP:** the container gets its own address in the server network.
-3. **`network_mode: host`:** simplest, the worker uses the host's network directly.
+1. **Default bridge** (nothing to set): the container scans through the Docker host. Works if the
+   host can reach the networks; the services see the host's IP.
+2. **Own address in an existing Docker network** (macvlan/ipvlan): needed when the services to find
+   are containers with their own addresses on the same Docker host, because macvlan keeps the host
+   away from its own containers. In `.env`: `COMPOSE_FILE=compose.yaml:compose.lan.yaml`,
+   `SK_NETWORK=<network>`, `SK_WORKER_IP=<free address>`, see
+   [`compose.lan.yaml`](deploy/docker/compose.lan.yaml). Services published on the host's own
+   address are then out of reach; add them as tiles by hand.
+3. **`network_mode: host`** (in [`compose.yaml`](deploy/docker/compose.yaml)): simplest, the worker
+   uses the host's network directly.
 
 ## Install in an LXC container or VM (Debian/Ubuntu)
 
@@ -185,10 +193,18 @@ cd scoutkeep/deploy/docker
 docker compose up -d --build
 ```
 
-Die Oberfläche läuft auf Port 8080, die Daten liegen im Volume `scoutkeep-data`. Der Worker braucht
-eine Route in die Scanbereiche: Standard-Bridge (Scan über den Docker-Host), macvlan/ipvlan mit
-fester IP oder `network_mode: host`. Die Varianten stehen als Kommentar in
-[`compose.yaml`](deploy/docker/compose.yaml).
+Die Oberfläche läuft auf Port 8080, die Daten liegen im Volume `scoutkeep-data`. Eigene Werte kommen
+nach `deploy/docker/.env` (Vorlage [`env.example`](deploy/docker/env.example)): Mit `SK_DATA=./data`
+liegen die Daten stattdessen im Ordner `deploy/docker/data` (für ein Backup, das Ordner sichert;
+vorher `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` ändert den Port.
+
+Der Worker braucht eine Route in die Scanbereiche: Standard-Bridge (Scan über den Docker-Host),
+`network_mode: host` oder eine eigene Adresse in einem vorhandenen Docker-Netz (macvlan/ipvlan) über
+[`compose.lan.yaml`](deploy/docker/compose.lan.yaml). Letzteres braucht es, wenn die gesuchten Dienste
+Container mit eigenen Adressen auf demselben Docker-Host sind: macvlan lässt den Host nicht an seine
+eigenen Container. In `.env`: `COMPOSE_FILE=compose.yaml:compose.lan.yaml`, `SK_NETWORK=<Netz>`,
+`SK_WORKER_IP=<freie Adresse>`. Dienste auf der Adresse des Hosts selbst erreicht der Worker dann
+nicht; die als Kachel von Hand anlegen.
 
 ### Im LXC-Container oder in einer VM installieren (Debian/Ubuntu)
 

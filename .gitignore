@@ -222,5 +222,6 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# ScoutKeep local data during development
+# ScoutKeep local data during development, and of a Docker install with SK_DATA=./data
 /data/
+/deploy/docker/data/

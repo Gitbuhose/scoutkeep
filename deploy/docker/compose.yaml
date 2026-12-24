@@ -2,6 +2,9 @@
 #
 # Two services from one image: "web" serves the UI and migrates the database, "worker" scans.
 # The worker needs a route into the networks it scans; pick one of the three ways below.
+# Own values (data folder, port, network) go to deploy/docker/.env, see env.example.
+
+name: scoutkeep
 
 x-scoutkeep: &scoutkeep
   build:
@@ -10,8 +13,10 @@ x-scoutkeep: &scoutkeep
   image: scoutkeep:local
   restart: unless-stopped
   volumes:
-    # SQLite needs a local filesystem: a named volume or a local bind mount, not NFS/CIFS.
-    - scoutkeep-data:/var/lib/scoutkeep
+    # Named volume by default; SK_DATA=./data in .env keeps the data in deploy/docker/data instead
+    # (easier to back up; the folder must belong to uid 10001). SQLite needs a local filesystem,
+    # not NFS/CIFS.
+    - ${SK_DATA:-scoutkeep-data}:/var/lib/scoutkeep
   environment:
     SCOUTKEEP_LOG_LEVEL: INFO
     # Times in the UI; the image itself runs in UTC.
@@ -25,7 +30,7 @@ services:
     <<: *scoutkeep
     command: scoutkeep-web
     ports:
-      - "8080:8080"
+      - "${SK_HTTP_PORT:-8080}:8080"
 
   worker:
     <<: *scoutkeep
@@ -37,23 +42,10 @@ services:
     healthcheck:
       disable: true
     # 1. Default bridge (nothing to set): scans through the Docker host.
-    # 2. Own address in the server network (macvlan): uncomment here and under "networks" below.
-    # networks:
-    #   default:
-    #   servernet:
-    #     ipv4_address: 192.0.2.50
+    # 2. Own address in an existing Docker network (macvlan/ipvlan), needed when the services to find
+    #    are containers with their own addresses on this same host: see compose.lan.yaml.
     # 3. Host network: simplest, the worker uses the host's network directly.
     # network_mode: host
 
 volumes:
   scoutkeep-data:
-
-# networks:
-#   servernet:
-#     driver: macvlan
-#     driver_opts:
-#       parent: eth0
-#     ipam:
-#       config:
-#         - subnet: 192.0.2.0/24
-#           gateway: 192.0.2.1
