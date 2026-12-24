@@ -19,7 +19,7 @@
           <input type="text" name="spec" value="{{ r.spec|replace(' ', '') }}" aria-label="{{ t('Range: CIDR or from-to') }}" pattern="{{ scan.spec_pattern }}" title="{{ t('Without spaces: 192.0.2.0/24, 192.0.2.10-192.0.2.99, 192.0.2.10-99 or 192.0.2.10') }}" required>
           <button class="btn primary" type="submit">{{ t("Save") }}</button>
         </form>
-        <p class="hint">{{ t("Applies from the next round. Services already found stay, also outside the new range.") }}</p>
+        <p class="hint">{{ t("Applies from the next round. It then removes suggestions outside all ranges from Newly discovered. Tiles, Later and Hidden stay.") }}</p>
       </details>
     </div>
     {% else %}

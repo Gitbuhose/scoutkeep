@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from scoutkeep import db, discovery, worker
 from scoutkeep.models import Category, ScanRun, Service, Tile, utcnow
 from scoutkeep.scanner.core import Finding, HttpInfo, ScanResult
-from scoutkeep.settings import ScanRange, ScanSettings, load_scan, save_scan
+from scoutkeep.settings import Exclusion, ScanRange, ScanSettings, load_scan, save_scan
 
 
 @pytest.fixture(autouse=True)
@@ -215,32 +215,75 @@ def test_status_check_marks_tiles(http_server, free_port):
         assert tiles["Bad"].online is None
 
 
-def test_narrowing_a_range_keeps_what_was_found(http_server):
-    """Services outside the new range stay as they are, and their tiles are still checked."""
+def test_narrowing_a_range_removes_only_open_suggestions_outside(http_server):
     port = http_server({"/": (200, {}, b"<title>Home Assistant</title>")})
     outside = http_server({"/": (200, {}, b"<title>Outside</title>")}, host="127.0.0.80")
-    configure(ranges=[ScanRange("all", "127.0.0.1-80")], ports=[port, outside], rate=0)
+    ports = [port, outside]
+    configure(ranges=[ScanRange("all", "127.0.0.1-80")], ports=ports, rate=0)
     assert scan_now().found == 2
     with db.session() as s, s.begin():
-        s.add(Service(host="127.0.0.81", port=81, state="ignored"))
-        svc = s.scalars(select(Service).where(Service.host == "127.0.0.80")).one()
-        svc.state = "accepted"
-        s.add(Tile(name="Outside", url=svc.url, category=Category(name="Tools"), service=svc))
-        s.add(Service(host="127.0.0.80", port=82, state="new"))
+        svc = Service(host="127.0.0.80", port=81, state="accepted")
+        s.add(Tile(name="Outside", url="http://127.0.0.80:81/", category=Category(name="T"), service=svc))
+        s.add(Service(host="127.0.0.80", port=82, state="later"))
+        s.add(Service(host="127.0.0.80", port=83, state="ignored"))
+        s.add(Service(host="127.0.0.5", port=84, state="new"))  # does not answer, but is in the range
+        s.add(Service(host="127.0.0.90", port=85, state="new"))  # in the second range
 
-    configure(ranges=[ScanRange("part", "127.0.0.1-74")], ports=[port, outside], rate=0)
+    second = ScanRange("second", "127.0.0.90")
+    configure(ranges=[ScanRange("part", "127.0.0.1-74"), second], ports=ports, rate=0)
     run = scan_now()
-    assert (run.status, run.total, run.found) == ("done", 74 * 2, 1)
-    assert discovery.status_check(timeout=1) == 1
+    assert (run.status, run.total, run.found) == ("done", 75 * 2, 1)
+    assert states() == {
+        f"127.0.0.1:{port}": "new",
+        "127.0.0.80:81": "accepted",
+        "127.0.0.80:82": "later",
+        "127.0.0.80:83": "ignored",
+        "127.0.0.5:84": "new",
+        "127.0.0.90:85": "new",
+    }
+    assert discovery.status_check(timeout=1) == 1  # the tile is still checked
+
+    configure(ranges=[ScanRange("all", "127.0.0.1-80")], ports=ports, rate=0)
+    assert scan_now().new == 1  # back in the range: suggested again
+    assert states()[f"127.0.0.80:{outside}"] == "new"
+
+
+def states() -> dict[str, str]:
     with db.session() as s:
-        states = {x.address: x.state for x in s.scalars(select(Service))}
-        assert states == {
-            f"127.0.0.1:{port}": "new",
-            f"127.0.0.80:{outside}": "accepted",
-            "127.0.0.80:82": "new",
-            "127.0.0.81:81": "ignored",
-        }
-        assert s.scalars(select(Tile)).one().online is True
+        return {x.address: x.state for x in s.scalars(select(Service))}
+
+
+def test_excluded_addresses_lose_their_open_suggestions():
+    configure(
+        ranges=[ScanRange("part", "192.0.2.0/24")],
+        exclusions=[Exclusion("192.0.2.20-30")],
+    )
+    with db.session() as s, s.begin():
+        s.add(Service(host="192.0.2.19", port=80, state="new"))
+        s.add(Service(host="192.0.2.20", port=80, state="new"))
+        assert discovery.drop_outside(s, {"192.0.2.19"}) == 1
+    assert states() == {"192.0.2.19:80": "new"}
+
+
+def test_range_changed_during_a_scan_keeps_what_either_covers():
+    configure(ranges=[ScanRange("now", "192.0.2.20")])
+    with db.session() as s, s.begin():
+        for host in ("192.0.2.10", "192.0.2.20", "192.0.2.30"):
+            s.add(Service(host=host, port=80, state="new"))
+        assert discovery.drop_outside(s, {"192.0.2.10"}) == 1
+    assert states() == {"192.0.2.10:80": "new", "192.0.2.20:80": "new"}
+
+
+@pytest.mark.parametrize("ranges", [[], [ScanRange("part", "127.0.0.1")]])
+def test_no_range_or_a_cancelled_scan_removes_nothing(ranges):
+    configure(ranges=ranges, ports=list(range(40000, 40300)), rate=50)
+    with db.session() as s, s.begin():
+        s.add(Service(host="192.0.2.10", port=80, state="new"))
+        run_id = discovery.request_scan(s).id
+    stop = threading.Event()
+    stop.set()
+    assert discovery.run_full(run_id, stop).status == ("cancelled" if ranges else "failed")
+    assert states() == {"192.0.2.10:80": "new"}
 
 
 def test_recover_marks_left_over_runs_failed():

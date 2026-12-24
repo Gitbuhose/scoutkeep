@@ -197,8 +197,12 @@ DE = {
         "CIDR (192.0.2.0/24), Spanne (192.0.2.10-192.0.2.99, kurz 192.0.2.10-99) oder eine Adresse, "
         "ohne Leerzeichen; höchstens 4096 Adressen je Bereich."
     ),
-    "Applies from the next round. Services already found stay, also outside the new range.": (
-        "Gilt ab dem nächsten Rundgang. Bereits gefundene Dienste bleiben, auch außerhalb des neuen Bereichs."
+    "Applies from the next round. It then removes suggestions outside all ranges from Newly discovered. Tiles, Later and Hidden stay.": (
+        "Gilt ab dem nächsten Rundgang. Der entfernt dann Vorschläge außerhalb aller Bereiche aus "
+        "„Neu entdeckt“. Kacheln, „Später“ und „Ausgeblendet“ bleiben."
+    ),
+    "This suggestion is gone: its address is no longer scanned.": (
+        "Diesen Vorschlag gibt es nicht mehr: Seine Adresse wird nicht mehr durchsucht."
     ),
     "The ranges have changed in the meantime. Please try again.": (
         "Die Bereiche haben sich inzwischen geändert. Bitte noch einmal versuchen."

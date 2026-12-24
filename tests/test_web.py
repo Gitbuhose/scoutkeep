@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from urllib.parse import unquote
 
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from scoutkeep import auth, db, discovery, worker
 from scoutkeep.models import Category, ScanRun, Service, Tile
 from scoutkeep.settings import ScanRange, load_scan, save_scan
-from scoutkeep.web.app import create_app, state_token
+from scoutkeep.web.app import HERE, create_app, state_token
 
 PASSWORD = "secret-password"
 
@@ -566,3 +567,22 @@ def test_spaces_in_a_range_are_refused_but_a_stored_one_still_works(admin):
     admin.post("/scans/ranges/0", data={"name": "New", "spec": "192.0.2.1-192.0.2.71", "old": spaced})
     with db.session() as s:
         assert load_scan(s).ranges == [ScanRange("New", "192.0.2.1-192.0.2.71")]
+
+
+def test_a_suggestion_removed_meanwhile_is_explained(admin):
+    gone = "no longer scanned"
+    assert gone in unquote(admin.post("/discovered/7/accept", data={}).headers["location"])
+    assert gone in unquote(admin.post("/discovered/7/state", data={"state": "later"}).headers["location"])
+    r = admin.get("/discovered/7/accept", headers={"hx-request": "true"})
+    assert r.status_code == 200 and gone in unquote(r.headers["hx-redirect"])
+    assert gone in admin.get(unquote(r.headers["hx-redirect"])).text
+
+
+def test_own_static_files_get_a_new_address_when_they_change(admin):
+    """?v= must follow the content: with only the version in it, browsers kept the old CSS after an
+    update within the same version."""
+    page = admin.get("/scans").text
+    data = b"".join((HERE / "static" / n).read_bytes() for n in ("scoutkeep.css", "scoutkeep.js", "logo.svg"))
+    v = hashlib.sha256(data).hexdigest()[:12]
+    for name in ("scoutkeep.css", "scoutkeep.js", "logo.svg"):
+        assert f"/static/{name}?v={v}" in page

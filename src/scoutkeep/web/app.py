@@ -49,6 +49,10 @@ SAFE_IMAGE_HEADERS = {
     "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     "x-content-type-options": "nosniff",
 }
+# Changes with the files, so a browser does not keep old styles with a new page after an update.
+ASSETS = hashlib.sha256(
+    b"".join((HERE / "static" / n).read_bytes() for n in ("scoutkeep.css", "scoutkeep.js", "logo.svg"))
+).hexdigest()[:12]
 EVENTS_POLL = 2.0
 EVENTS_KEEPALIVE = 15.0
 
@@ -324,6 +328,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "f": f,
                 "lang": lang,
                 "version": __version__,
+                "assets": ASSETS,
                 "user": user,
                 "new_count": new_count,
                 "path": request.url.path,
@@ -430,13 +435,20 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             "service_id": svc.id,
         }
 
+    def suggestion_gone(request: Request) -> Response:
+        """The page was open while a scan removed the suggestion (see discovery.drop_outside)."""
+        resp = back("/discovered", error="This suggestion is gone: its address is no longer scanned.")
+        if request.headers.get("hx-request"):  # htmx would load the page into the side column
+            return Response(headers={"hx-redirect": resp.headers["location"]})
+        return resp
+
     @app.get("/discovered/{service_id:int}/accept", response_class=HTMLResponse)
     def accept_get(request: Request, service_id: int) -> HTMLResponse:
         with db.session() as s:
             require_admin(request, s)
             form = accept_form(s, service_id, Fmt(lang_of(request)))
             if form is None:
-                return Response(status_code=404)
+                return suggestion_gone(request)
             if request.headers.get("hx-request"):
                 return render(request, "_tile_form.html", s, form=form)
             raise Redirect(f"/discovered?accept={service_id}")
@@ -499,7 +511,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             require_admin(request, s)
             svc = s.get(Service, service_id)
             if svc is None:
-                return Response(status_code=404)
+                return suggestion_gone(request)
             try:
                 name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
                 public = clean_public_url(public_url)
@@ -535,7 +547,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             require_admin(request, s)
             svc = s.get(Service, service_id)
             if svc is None:
-                return Response(status_code=404)
+                return suggestion_gone(request)
             prev = svc.state
             if prev == "accepted" and svc.tile is not None:  # undo of "accept": the tile goes again
                 cat = svc.tile.category

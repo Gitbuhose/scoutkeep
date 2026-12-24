@@ -138,6 +138,24 @@ def record(s: Session, result: ScanResult, now: datetime | None = None) -> int:
     return new
 
 
+def drop_outside(s: Session, scanned: set[str]) -> int:
+    """After a finished scan: open suggestions at addresses that are no longer scanned go away. If an
+    address comes back into a range, the next scan suggests its services again. Tiles and what the
+    admin put under Later or Hidden stay. Returns how many were removed."""
+    cfg = load_scan(s)  # may have changed during the scan: what is in a range now stays, too
+    try:
+        now = expand([r.spec for r in cfg.ranges], [e.address for e in cfg.exclusions])
+    except RangeError:
+        return 0
+    keep = scanned | {str(h) for h in now}
+    rows = s.execute(select(Service.id, Service.host).where(Service.state == "new")).all()
+    n = 0
+    for sid, host in rows:
+        if host not in keep:  # state again: accepted in the web UI in this very moment
+            n += s.execute(delete(Service).where(Service.id == sid, Service.state == "new")).rowcount
+    return n
+
+
 def update_service(svc: Service, f: Finding) -> None:
     if f.http is None:
         if svc.scheme is None:
@@ -218,7 +236,7 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun | None
         return _get(run_id)
 
     try:
-        _finish(run_id, result, stop)
+        _finish(run_id, result, stop, {str(h) for h in hosts})
     except Exception as e:  # never leave the run "running": it would block every later scan
         log.exception("storing the results of scan %s failed", run_id)
         try:
@@ -239,7 +257,7 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun | None
     return _get(run_id)
 
 
-def _finish(run_id: int, result: ScanResult, stop: threading.Event | None) -> None:
+def _finish(run_id: int, result: ScanResult, stop: threading.Event | None, scanned: set[str]) -> None:
     with db.session() as s, s.begin():
         run = s.get(ScanRun, run_id)
         run.finished_at = utcnow()
@@ -251,6 +269,8 @@ def _finish(run_id: int, result: ScanResult, stop: threading.Event | None) -> No
         else:
             run.new = record(s, result, run.finished_at)
             run.found, run.status = len(result.findings), "done"
+            if gone := drop_outside(s, scanned):
+                log.info("full scan %s: %s suggestion(s) outside the scan ranges removed", run_id, gone)
         old = list(
             s.scalars(
                 select(ScanRun.id).where(ScanRun.kind == "full").order_by(ScanRun.id.desc()).offset(KEEP_RUNS)
