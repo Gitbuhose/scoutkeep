@@ -11,6 +11,16 @@
     <div class="range">
       <span><strong>{{ r.name }}</strong><br><small>{{ r.spec }}</small></span>
       <form class="inline" method="post" action="/scans/ranges/{{ loop.index0 }}/delete"><button class="link-btn" type="submit">{{ t("Remove") }}</button></form>
+      <details>
+        <summary class="link-btn">{{ t("Edit") }}</summary>
+        <form class="row-form" method="post" action="/scans/ranges/{{ loop.index0 }}">
+          <input type="hidden" name="old" value="{{ r.spec }}">
+          <input type="text" name="name" value="{{ r.name }}" aria-label="{{ t('Name of the range') }}" maxlength="64">
+          <input type="text" name="spec" value="{{ r.spec|replace(' ', '') }}" aria-label="{{ t('Range: CIDR or from-to') }}" pattern="{{ scan.spec_pattern }}" title="{{ t('Without spaces: 192.0.2.0/24, 192.0.2.10-192.0.2.99, 192.0.2.10-99 or 192.0.2.10') }}" required>
+          <button class="btn primary" type="submit">{{ t("Save") }}</button>
+        </form>
+        <p class="hint">{{ t("Applies from the next round. It then removes suggestions outside all ranges from Newly discovered. Tiles, Later and Hidden stay.") }}</p>
+      </details>
     </div>
     {% else %}
     <p class="muted" style="margin-top: 0">{{ t("No range yet.") }}</p>
@@ -18,10 +28,10 @@
     {% if scan.cfg.ranges %}<p class="hint">{{ t("{n} addresses in all.", n=f.num(scan.addresses)) }}</p>{% endif %}
     <form class="row-form" method="post" action="/scans/ranges">
       <input type="text" name="name" placeholder="{{ t('Name, e.g. Server network') }}" aria-label="{{ t('Name of the range') }}" maxlength="64">
-      <input type="text" name="spec" placeholder="192.0.2.0/24" aria-label="{{ t('Range: CIDR or from-to') }}" required>
+      <input type="text" name="spec" placeholder="192.0.2.0/24" aria-label="{{ t('Range: CIDR or from-to') }}" pattern="{{ scan.spec_pattern }}" title="{{ t('Without spaces: 192.0.2.0/24, 192.0.2.10-192.0.2.99, 192.0.2.10-99 or 192.0.2.10') }}" required>
       <button class="btn primary" type="submit">{{ t("+ Add range") }}</button>
     </form>
-    <p class="hint" style="margin-top: 6px">{{ t("CIDR (192.0.2.0/24), span (192.0.2.10-192.0.2.99) or one address; at most 4096 addresses per range.") }}</p>
+    <p class="hint" style="margin-top: 6px">{{ t("CIDR (192.0.2.0/24), span (192.0.2.10-192.0.2.99, short 192.0.2.10-99) or one address, without spaces; at most 4096 addresses per range.") }}</p>
 
     <h3>{{ t("Don't knock here") }}</h3>
     <div>
@@ -32,7 +42,7 @@
       {% endfor %}
     </div>
     <form class="row-form" method="post" action="/scans/exclusions">
-      <input type="text" name="address" placeholder="192.0.2.1" aria-label="{{ t('Address or range to skip') }}" required>
+      <input type="text" name="address" placeholder="192.0.2.1" aria-label="{{ t('Address or range to skip') }}" pattern="{{ scan.spec_pattern }}" title="{{ t('Without spaces: 192.0.2.0/24, 192.0.2.10-192.0.2.99, 192.0.2.10-99 or 192.0.2.10') }}" required>
       <input type="text" name="note" placeholder="{{ t('Note, e.g. Gateway') }}" aria-label="{{ t('Note') }}" maxlength="64">
       <button class="btn" type="submit">{{ t("+ Skip") }}</button>
     </form>

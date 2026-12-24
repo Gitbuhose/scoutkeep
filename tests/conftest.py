@@ -77,13 +77,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
 @pytest.fixture
 def http_server() -> Callable[..., int]:
-    """http_server(routes, tls_context=None, log=None) -> port; servers stop after the test. log: a list
-    that gets (time.monotonic(), path) of every request."""
+    """http_server(routes, tls_context=None, log=None, host="127.0.0.1") -> port; servers stop after
+    the test. log: a list that gets (time.monotonic(), path) of every request."""
     servers = []
 
-    def start(routes: Routes, tls: ssl.SSLContext | None = None, log: list | None = None) -> int:
+    def start(
+        routes: Routes, tls: ssl.SSLContext | None = None, log: list | None = None, host: str = "127.0.0.1"
+    ) -> int:
         handler = type("H", (_Handler,), {"routes": routes, "log": log})
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        srv = http.server.ThreadingHTTPServer((host, 0), handler)
         if tls is not None:
             srv.socket = tls.wrap_socket(srv.socket, server_side=True)
         threading.Thread(target=srv.serve_forever, daemon=True).start()

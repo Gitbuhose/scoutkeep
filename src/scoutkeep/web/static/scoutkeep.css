@@ -231,12 +231,18 @@ fieldset.icons legend { font-weight: 800; font-size: 14px; margin-bottom: 8px; p
 .hero p { margin: 4px 0 0; font-weight: 700; color: var(--text2); }
 .bar { height: 14px; border-radius: 999px; background: var(--card); overflow: hidden; margin-top: 10px; }
 .bar div { height: 100%; border-radius: 999px; background: var(--accent); transition: width .5s ease; }
-.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; margin-bottom: 28px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 18px; margin-bottom: 28px; }
 .panel { background: var(--card); border-radius: 28px; padding: 22px 24px; }
 .panel h2 { margin: 0 0 12px; font-size: 20px; }
 .panel h3 { margin: 14px 0 8px; font-size: 15px; color: var(--text2); }
-.range { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 18px; background: var(--soft); margin-bottom: 8px; }
-.range span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.range { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 14px; border-radius: 18px; background: var(--soft); margin-bottom: 8px; }
+.range span { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.range details { order: 1; }
+.range details[open] { flex: 1 1 100%; }
+.range details[open] .hint { margin-top: 6px; }
+.range summary { cursor: pointer; list-style: none; }
+.range summary::-webkit-details-marker { display: none; }
+.range .row-form input { background: var(--card); flex-basis: 100%; }
 .range small { font-size: 14px; color: var(--text2); font-weight: 700; }
 .tag { display: inline-flex; align-items: center; gap: 6px; background: var(--soft); border-radius: 999px; padding: 4px 6px 4px 12px;
   font-size: 14px; font-weight: 800; margin: 0 6px 8px 0; }

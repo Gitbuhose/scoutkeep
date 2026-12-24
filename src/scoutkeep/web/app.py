@@ -31,7 +31,7 @@ from ..config import get_settings
 from ..models import AdminUser, Category, ScanRun, Service, Tile, WorkerHeartbeat, utcnow
 from ..scanner import fingerprints as fpmod
 from ..scanner.core import MAX_CONCURRENCY, host_key
-from ..scanner.targets import RangeError, parse, parse_ports
+from ..scanner.targets import SPEC_PATTERN, RangeError, clean_spec, parse, parse_ports
 from ..settings import Exclusion, ScanRange, load_scan, save_scan
 from .fmt import Fmt, color, initials
 from .i18n import pick_lang, translator
@@ -49,6 +49,10 @@ SAFE_IMAGE_HEADERS = {
     "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     "x-content-type-options": "nosniff",
 }
+# Changes with the files, so a browser does not keep old styles with a new page after an update.
+ASSETS = hashlib.sha256(
+    b"".join((HERE / "static" / n).read_bytes() for n in ("scoutkeep.css", "scoutkeep.js", "logo.svg"))
+).hexdigest()[:12]
 EVENTS_POLL = 2.0
 EVENTS_KEEPALIVE = 15.0
 
@@ -220,6 +224,7 @@ def scan_view(s: Session, f: Fmt) -> dict:
         percent = min(100, round(active.done * 100 / active.total))
     return {
         "cfg": cfg,
+        "spec_pattern": rf"\s*{SPEC_PATTERN}\s*",
         "active": active,
         "last": last,
         "history": history,
@@ -323,6 +328,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "f": f,
                 "lang": lang,
                 "version": __version__,
+                "assets": ASSETS,
                 "user": user,
                 "new_count": new_count,
                 "path": request.url.path,
@@ -429,13 +435,20 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             "service_id": svc.id,
         }
 
+    def suggestion_gone(request: Request) -> Response:
+        """The page was open while a scan removed the suggestion (see discovery.drop_outside)."""
+        resp = back("/discovered", error="This suggestion is gone: its address is no longer scanned.")
+        if request.headers.get("hx-request"):  # htmx would load the page into the side column
+            return Response(headers={"hx-redirect": resp.headers["location"]})
+        return resp
+
     @app.get("/discovered/{service_id:int}/accept", response_class=HTMLResponse)
     def accept_get(request: Request, service_id: int) -> HTMLResponse:
         with db.session() as s:
             require_admin(request, s)
             form = accept_form(s, service_id, Fmt(lang_of(request)))
             if form is None:
-                return Response(status_code=404)
+                return suggestion_gone(request)
             if request.headers.get("hx-request"):
                 return render(request, "_tile_form.html", s, form=form)
             raise Redirect(f"/discovered?accept={service_id}")
@@ -498,7 +511,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             require_admin(request, s)
             svc = s.get(Service, service_id)
             if svc is None:
-                return Response(status_code=404)
+                return suggestion_gone(request)
             try:
                 name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
                 public = clean_public_url(public_url)
@@ -534,7 +547,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             require_admin(request, s)
             svc = s.get(Service, service_id)
             if svc is None:
-                return Response(status_code=404)
+                return suggestion_gone(request)
             prev = svc.state
             if prev == "accepted" and svc.tile is not None:  # undo of "accept": the tile goes again
                 cat = svc.tile.category
@@ -817,8 +830,23 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     @app.post("/scans/ranges")
     def range_add(request: Request, name: str = Form(""), spec: str = Form("")):
         def change(cfg):
-            parse(spec)  # raises RangeError with a readable message
-            cfg.ranges.append(ScanRange(name=" ".join(name.split())[:64] or spec.strip(), spec=spec.strip()))
+            got = clean_spec(spec)  # raises RangeError with a readable message
+            cfg.ranges.append(ScanRange(name=" ".join(name.split())[:64] or got, spec=got))
+
+        return edit_scan(request, change)
+
+    @app.post("/scans/ranges/{index:int}")
+    def range_update(
+        request: Request, index: int, name: str = Form(""), spec: str = Form(""), old: str = Form("")
+    ):
+        """Only the setting changes: found services stay, also those outside the new range."""
+
+        def change(cfg):
+            # old: what the form showed; another tab may have removed or changed ranges since
+            if index >= len(cfg.ranges) or cfg.ranges[index].spec != old:
+                raise ValueError("The ranges have changed in the meantime. Please try again.")
+            got = clean_spec(spec)
+            cfg.ranges[index] = ScanRange(name=" ".join(name.split())[:64] or got, spec=got)
 
         return edit_scan(request, change)
 
@@ -833,8 +861,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     @app.post("/scans/exclusions")
     def exclusion_add(request: Request, address: str = Form(""), note: str = Form("")):
         def change(cfg):
-            parse(address)
-            cfg.exclusions.append(Exclusion(address=address.strip(), note=" ".join(note.split())[:64]))
+            cfg.exclusions.append(Exclusion(address=clean_spec(address), note=" ".join(note.split())[:64]))
 
         return edit_scan(request, change)
 
