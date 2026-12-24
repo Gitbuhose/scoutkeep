@@ -193,9 +193,15 @@ DE = {
     "Name of the range": "Name des Bereichs",
     "Range: CIDR or from-to": "Bereich: CIDR oder von-bis",
     "+ Add range": "+ Bereich hinzufügen",
-    "CIDR (192.0.2.0/24), span (192.0.2.10-192.0.2.99) or one address; at most 4096 addresses per range.": (
-        "CIDR (192.0.2.0/24), Spanne (192.0.2.10-192.0.2.99) oder eine Adresse; höchstens 4096 "
-        "Adressen je Bereich."
+    "CIDR (192.0.2.0/24), span (192.0.2.10-192.0.2.99, short 192.0.2.10-99) or one address, without spaces; at most 4096 addresses per range.": (
+        "CIDR (192.0.2.0/24), Spanne (192.0.2.10-192.0.2.99, kurz 192.0.2.10-99) oder eine Adresse, "
+        "ohne Leerzeichen; höchstens 4096 Adressen je Bereich."
+    ),
+    "Applies from the next round. Services already found stay, also outside the new range.": (
+        "Gilt ab dem nächsten Rundgang. Bereits gefundene Dienste bleiben, auch außerhalb des neuen Bereichs."
+    ),
+    "The ranges have changed in the meantime. Please try again.": (
+        "Die Bereiche haben sich inzwischen geändert. Bitte noch einmal versuchen."
     ),
     "Don't knock here": "Hier nicht klopfen",
     "Address or range to skip": "Adresse oder Bereich, der übersprungen wird",
@@ -208,6 +214,13 @@ DE = {
     "At least one port is needed.": "Mindestens ein Port ist nötig.",
     # scanner/targets.py (RangeError)
     "{spec}: more than {n} addresses": "{spec}: mehr als {n} Adressen",
+    "{spec}: only 192.0.2.0/24, 192.0.2.10-192.0.2.99, 192.0.2.10-99 or 192.0.2.10, no spaces": (
+        "{spec}: nur in der Form 192.0.2.0/24, 192.0.2.10-192.0.2.99, 192.0.2.10-99 oder 192.0.2.10, "
+        "ohne Leerzeichen"
+    ),
+    "Without spaces: 192.0.2.0/24, 192.0.2.10-192.0.2.99, 192.0.2.10-99 or 192.0.2.10": (
+        "Ohne Leerzeichen: 192.0.2.0/24, 192.0.2.10-192.0.2.99, 192.0.2.10-99 oder 192.0.2.10"
+    ),
     "{spec}: the end is before the start": "{spec}: das Ende liegt vor dem Anfang",
     "{spec}: not an IPv4 address or range": "{spec}: keine IPv4-Adresse und kein Bereich",
     "{part}: not a sensible port span": "{part}: keine sinnvolle Port-Spanne",

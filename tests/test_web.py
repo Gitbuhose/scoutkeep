@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from urllib.parse import unquote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,7 +9,7 @@ from sqlalchemy import select
 
 from scoutkeep import auth, db, discovery, worker
 from scoutkeep.models import Category, ScanRun, Service, Tile
-from scoutkeep.settings import load_scan
+from scoutkeep.settings import ScanRange, load_scan, save_scan
 from scoutkeep.web.app import create_app, state_token
 
 PASSWORD = "secret-password"
@@ -510,3 +511,58 @@ def test_open_dashboards_notice_a_new_subdomain(admin):
         s.scalars(select(Tile)).one().public_url = "https://nas.example.com"
         s.flush()
         assert state_token(s) != before
+
+
+def test_edit_a_range(admin):
+    admin.post("/scans/ranges", data={"name": "Servers", "spec": "192.0.2.0/24"})
+    admin.post("/scans/ranges", data={"name": "Second", "spec": "198.51.100.0/24"})
+    page = admin.get("/scans").text
+    assert 'action="/scans/ranges/0"' in page and 'value="192.0.2.0/24"' in page
+
+    r = admin.post("/scans/ranges/0", data={"name": "Low", "spec": " 192.0.2.1-74 ", "old": "192.0.2.0/24"})
+    assert "toast=saved" in r.headers["location"]
+    with db.session() as s:
+        got = [(r.name, r.spec) for r in load_scan(s).ranges]
+    assert got == [("Low", "192.0.2.1-74"), ("Second", "198.51.100.0/24")]
+    assert "328 addresses in all." in admin.get("/scans").text  # 74 + 254
+
+
+@pytest.mark.parametrize(
+    ("index", "spec", "old"),
+    [
+        (0, "192.0.2.74-1", "192.0.2.0/24"),  # not a range
+        (0, "", "192.0.2.0/24"),
+        (0, "192.0.2.1-74", "198.51.100.0/24"),  # the form is older than the settings
+        (1, "192.0.2.1-74", "192.0.2.0/24"),  # removed in another tab
+    ],
+)
+def test_bad_or_outdated_range_edit_changes_nothing(admin, index, spec, old):
+    admin.post("/scans/ranges", data={"name": "Servers", "spec": "192.0.2.0/24"})
+    r = admin.post(f"/scans/ranges/{index}", data={"name": "x", "spec": spec, "old": old})
+    assert "error=" in r.headers["location"]
+    with db.session() as s:
+        assert [(r.name, r.spec) for r in load_scan(s).ranges] == [("Servers", "192.0.2.0/24")]
+
+
+def test_range_edit_needs_login():
+    with client() as c:
+        assert c.post("/scans/ranges/0", data={"spec": "192.0.2.1-74"}).headers["location"] == "/setup"
+
+
+def test_spaces_in_a_range_are_refused_but_a_stored_one_still_works(admin):
+    spaced = "192.0.2.1 - 192.0.2.71"
+    de = {"accept-language": "de"}
+    r = admin.post("/scans/ranges", data={"spec": spaced}, headers=de)
+    assert "ohne Leerzeichen" in unquote(r.headers["location"])
+    assert "error=" in admin.post("/scans/exclusions", data={"address": spaced}).headers["location"]
+    with db.session() as s, s.begin():
+        cfg = load_scan(s)
+        assert cfg.ranges == [] and cfg.exclusions == []
+        cfg.ranges.append(ScanRange("Servers", spaced))  # as saved by an earlier version
+        save_scan(s, cfg)
+    page = admin.get("/scans").text
+    assert "71 addresses in all." in page
+    assert 'name="spec" value="192.0.2.1-192.0.2.71"' in page  # the form offers the accepted spelling
+    admin.post("/scans/ranges/0", data={"name": "New", "spec": "192.0.2.1-192.0.2.71", "old": spaced})
+    with db.session() as s:
+        assert load_scan(s).ranges == [ScanRange("New", "192.0.2.1-192.0.2.71")]

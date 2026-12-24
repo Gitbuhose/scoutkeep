@@ -4,7 +4,7 @@ from ipaddress import IPv4Address
 
 import pytest
 
-from scoutkeep.scanner.targets import MAX_ADDRESSES, RangeError, expand, parse, parse_ports
+from scoutkeep.scanner.targets import MAX_ADDRESSES, RangeError, clean_spec, expand, parse, parse_ports
 
 
 def test_cidr_leaves_out_network_and_broadcast():
@@ -18,6 +18,8 @@ def test_cidr_leaves_out_network_and_broadcast():
 def test_spans_and_single():
     assert [str(a) for a in parse("192.0.2.10-192.0.2.12")] == ["192.0.2.10", "192.0.2.11", "192.0.2.12"]
     assert [str(a) for a in parse("192.0.2.10-11")] == ["192.0.2.10", "192.0.2.11"]
+    for spec in ("192.0.2.1 - 192.0.2.71", "192.0.2.1 - 71", " 192.0.2.1-71 "):  # stored before clean_spec
+        assert (len(parse(spec)), str(parse(spec)[-1])) == (71, "192.0.2.71")
     assert [str(a) for a in parse(" 198.51.100.7 ")] == ["198.51.100.7"]
 
 
@@ -35,6 +37,38 @@ def test_spans_and_single():
 def test_bad_ranges(spec):
     with pytest.raises(RangeError):
         parse(spec)
+
+
+@pytest.mark.parametrize(
+    "spec", ["192.0.2.0/24", "192.0.2.1-192.0.2.71", "192.0.2.1-71", "192.0.2.10", " 192.0.2.10 "]
+)
+def test_clean_spec_accepts_the_documented_spellings(spec):
+    assert clean_spec(spec) == spec.strip()
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "192.0.2.1 - 192.0.2.71",
+        "192.0.2.1 -71",
+        "192.0.2.1- 71",
+        "192.0.2.0 /24",
+        "192.0.2.0/255.255.255.0",
+        "192.0.2.1\u2013192.0.2.71",  # en dash
+        "192.0.2.1,192.0.2.2",
+        "192.0.2",
+        "",
+    ],
+)
+def test_clean_spec_refuses_everything_else_and_shows_how(spec):
+    with pytest.raises(RangeError, match="no spaces"):
+        clean_spec(spec)
+
+
+@pytest.mark.parametrize("spec", ["192.0.2.71-1", "192.0.2.300", "192.0.0.0/8"])
+def test_clean_spec_also_checks_the_values(spec):
+    with pytest.raises(RangeError):
+        clean_spec(spec)
 
 
 def test_limit_is_a_slash_20():

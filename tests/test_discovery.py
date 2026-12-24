@@ -215,6 +215,34 @@ def test_status_check_marks_tiles(http_server, free_port):
         assert tiles["Bad"].online is None
 
 
+def test_narrowing_a_range_keeps_what_was_found(http_server):
+    """Services outside the new range stay as they are, and their tiles are still checked."""
+    port = http_server({"/": (200, {}, b"<title>Home Assistant</title>")})
+    outside = http_server({"/": (200, {}, b"<title>Outside</title>")}, host="127.0.0.80")
+    configure(ranges=[ScanRange("all", "127.0.0.1-80")], ports=[port, outside], rate=0)
+    assert scan_now().found == 2
+    with db.session() as s, s.begin():
+        s.add(Service(host="127.0.0.81", port=81, state="ignored"))
+        svc = s.scalars(select(Service).where(Service.host == "127.0.0.80")).one()
+        svc.state = "accepted"
+        s.add(Tile(name="Outside", url=svc.url, category=Category(name="Tools"), service=svc))
+        s.add(Service(host="127.0.0.80", port=82, state="new"))
+
+    configure(ranges=[ScanRange("part", "127.0.0.1-74")], ports=[port, outside], rate=0)
+    run = scan_now()
+    assert (run.status, run.total, run.found) == ("done", 74 * 2, 1)
+    assert discovery.status_check(timeout=1) == 1
+    with db.session() as s:
+        states = {x.address: x.state for x in s.scalars(select(Service))}
+        assert states == {
+            f"127.0.0.1:{port}": "new",
+            f"127.0.0.80:{outside}": "accepted",
+            "127.0.0.80:82": "new",
+            "127.0.0.81:81": "ignored",
+        }
+        assert s.scalars(select(Tile)).one().online is True
+
+
 def test_recover_marks_left_over_runs_failed():
     with db.session() as s, s.begin():
         s.add(ScanRun(kind="full", status="running", trigger="manual", started_at=utcnow(), found=0))

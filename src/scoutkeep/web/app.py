@@ -31,7 +31,7 @@ from ..config import get_settings
 from ..models import AdminUser, Category, ScanRun, Service, Tile, WorkerHeartbeat, utcnow
 from ..scanner import fingerprints as fpmod
 from ..scanner.core import MAX_CONCURRENCY, host_key
-from ..scanner.targets import RangeError, parse, parse_ports
+from ..scanner.targets import SPEC_PATTERN, RangeError, clean_spec, parse, parse_ports
 from ..settings import Exclusion, ScanRange, load_scan, save_scan
 from .fmt import Fmt, color, initials
 from .i18n import pick_lang, translator
@@ -220,6 +220,7 @@ def scan_view(s: Session, f: Fmt) -> dict:
         percent = min(100, round(active.done * 100 / active.total))
     return {
         "cfg": cfg,
+        "spec_pattern": rf"\s*{SPEC_PATTERN}\s*",
         "active": active,
         "last": last,
         "history": history,
@@ -817,8 +818,23 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     @app.post("/scans/ranges")
     def range_add(request: Request, name: str = Form(""), spec: str = Form("")):
         def change(cfg):
-            parse(spec)  # raises RangeError with a readable message
-            cfg.ranges.append(ScanRange(name=" ".join(name.split())[:64] or spec.strip(), spec=spec.strip()))
+            got = clean_spec(spec)  # raises RangeError with a readable message
+            cfg.ranges.append(ScanRange(name=" ".join(name.split())[:64] or got, spec=got))
+
+        return edit_scan(request, change)
+
+    @app.post("/scans/ranges/{index:int}")
+    def range_update(
+        request: Request, index: int, name: str = Form(""), spec: str = Form(""), old: str = Form("")
+    ):
+        """Only the setting changes: found services stay, also those outside the new range."""
+
+        def change(cfg):
+            # old: what the form showed; another tab may have removed or changed ranges since
+            if index >= len(cfg.ranges) or cfg.ranges[index].spec != old:
+                raise ValueError("The ranges have changed in the meantime. Please try again.")
+            got = clean_spec(spec)
+            cfg.ranges[index] = ScanRange(name=" ".join(name.split())[:64] or got, spec=got)
 
         return edit_scan(request, change)
 
@@ -833,8 +849,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     @app.post("/scans/exclusions")
     def exclusion_add(request: Request, address: str = Form(""), note: str = Form("")):
         def change(cfg):
-            parse(address)
-            cfg.exclusions.append(Exclusion(address=address.strip(), note=" ".join(note.split())[:64]))
+            cfg.exclusions.append(Exclusion(address=clean_spec(address), note=" ".join(note.split())[:64]))
 
         return edit_scan(request, change)
 

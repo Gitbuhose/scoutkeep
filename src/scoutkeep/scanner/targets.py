@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 from collections.abc import Iterable
 from ipaddress import IPv4Address
 
 # One range may hold at most this many addresses (a /20). Larger ranges are not what ScoutKeep is
 # for (no IPAM, see docs/steckbrief.md) and would take long at a polite rate.
 MAX_ADDRESSES = 4096
+
+# The spellings accepted in the UI, also used as the pattern of the input fields (so it has to be a
+# valid JavaScript regex too).
+_ADDR = r"[0-9]{1,3}(\.[0-9]{1,3}){3}"
+SPEC_PATTERN = rf"{_ADDR}(/[0-9]{{1,2}}|-{_ADDR}|-[0-9]{{1,3}})?"
 
 
 class RangeError(ValueError):
@@ -45,6 +51,19 @@ def parse(spec: str) -> list[IPv4Address]:
         if isinstance(e, RangeError):
             raise
         raise RangeError("{spec}: not an IPv4 address or range", spec=spec) from None
+
+
+def clean_spec(text: str) -> str:
+    """For input in the UI: only the documented spellings, without spaces inside. parse() is more
+    lenient, so ranges stored earlier keep working."""
+    spec = text.strip()
+    if not re.fullmatch(SPEC_PATTERN, spec):
+        raise RangeError(
+            "{spec}: only 192.0.2.0/24, 192.0.2.10-192.0.2.99, 192.0.2.10-99 or 192.0.2.10, no spaces",
+            spec=spec,
+        )
+    parse(spec)
+    return spec
 
 
 def expand(specs: Iterable[str], exclude: Iterable[str] = ()) -> list[IPv4Address]:
