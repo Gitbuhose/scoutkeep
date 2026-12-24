@@ -1,0 +1,7 @@
+id: homarr
+name: Homarr
+icon: homarr
+category: Tools
+ports: [7575]
+match:
+  - title: "^Homarr"

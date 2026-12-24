@@ -31,3 +31,38 @@ jobs:
           /tmp/wheel-venv/bin/scoutkeep-web & sleep 5
           curl -fsS http://127.0.0.1:18080/healthz
           curl -fsS http://127.0.0.1:18080/static/vendor/htmx-2.0.4.min.js -o /dev/null
+          curl -fsS http://127.0.0.1:18080/static/vendor/sortable-1.15.7.min.js -o /dev/null
+          /tmp/wheel-venv/bin/python -c "from scoutkeep.scanner import fingerprints as f; assert len(f.load(f.SHIPPED)) >= 20"
+          /tmp/wheel-venv/bin/scoutkeep-scan 127.0.0.1 --ports 18080 --json
+
+  docker:
+    # The Docker install: compose files, and the worker with its own address in a macvlan network
+    # (compose.lan.yaml) against a container in that network on the same host.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/docker
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose files
+        run: |
+          docker compose config --quiet
+          cp env.example .env
+          printf 'COMPOSE_FILE=compose.yaml:compose.lan.yaml\nSK_NETWORK=sk-lan\nSK_WORKER_IP=198.51.100.50\nSK_DATA=./data\n' >> .env
+          docker compose config --quiet
+      - name: Worker in a macvlan network finds a container on the same host
+        run: |
+          parent=$(ip route show default | awk '{print $5; exit}')
+          docker network create -d macvlan -o parent="$parent" --subnet 198.51.100.0/24 --gateway 198.51.100.1 sk-lan
+          docker run -d --name svc --network sk-lan --ip 198.51.100.20 python:3.13-slim python -m http.server 8000
+          mkdir data && sudo chown 10001:10001 data
+          docker compose up -d --build --wait
+          if curl -s -m 3 -o /dev/null http://198.51.100.20:8000/; then r=yes; else r=no; fi
+          echo "host reaches the macvlan container: $r"
+          echo "worker on the default bridge finds it:"
+          docker run --rm --network scoutkeep_default scoutkeep:local scoutkeep-scan 198.51.100.20 --ports 8000 --timeout 2
+          docker compose exec -T worker scoutkeep-scan 198.51.100.20 --ports 8000 --json | tee /tmp/scan.json
+          grep -q '198.51.100.20:8000' /tmp/scan.json
+          sudo test -f data/scoutkeep.db
+      - if: always()
+        run: docker compose logs --tail 50; docker compose down; docker rm -f svc

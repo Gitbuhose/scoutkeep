@@ -1,0 +1,7 @@
+id: proxmox-backup-server
+name: Proxmox Backup Server
+icon: proxmox
+category: Infrastructure
+ports: [8007]
+match:
+  - title: "Proxmox Backup Server"

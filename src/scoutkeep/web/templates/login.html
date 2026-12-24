@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Log in") }} · ScoutKeep{% endblock %}
+{% block content %}
+<div class="narrow">
+  <form class="form" method="post" action="/login">
+    <h2>{{ t("Log in") }}</h2>
+    {% if error %}<p class="alert" role="alert" style="margin: 0">{{ t("Name or password is wrong.") }}</p>{% endif %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <label>{{ t("Name") }}<input type="text" name="name" value="admin" autocomplete="username" required></label>
+    <label>{{ t("Password") }}<input type="password" name="password" autocomplete="current-password" required autofocus></label>
+    <div class="buttons"><button class="btn primary" type="submit">{{ t("Log in") }}</button></div>
+    <p class="hint">{{ t("Forgot the password? On the server: scoutkeep-admin set-password") }}</p>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,7 @@
+id: nginx-proxy-manager
+name: Nginx Proxy Manager
+icon: nginx-proxy-manager
+category: Network
+ports: [81]
+match:
+  - title: "Nginx Proxy Manager"

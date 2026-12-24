@@ -6,26 +6,52 @@
 <meta name="color-scheme" content="light dark">
 <title>{% block title %}ScoutKeep{% endblock %}</title>
 <link rel="icon" href="/static/logo.svg?v={{ version }}" type="image/svg+xml">
+<link rel="preload" href="/static/vendor/nunito-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/scoutkeep.css?v={{ version }}">
 <script src="/static/vendor/htmx-2.0.4.min.js" defer></script>
+{% block head %}{% endblock %}
 <script src="/static/scoutkeep.js?v={{ version }}" defer></script>
 </head>
-<body>
+<body data-state="{{ state }}">
 <header class="top">
-  <a class="brand" href="/"><img src="/static/logo.svg?v={{ version }}" alt="" width="28" height="28"> ScoutKeep</a>
-  <nav>
-    <a href="/" aria-current="page">{{ t("Dashboard") }}</a>
-    <span class="soon" title="{{ t('Comes with a later version.') }}">{{ t("Newly discovered") }}</span>
-    <span class="soon" title="{{ t('Comes with a later version.') }}">{{ t("Settings") }}</span>
+  <a class="brand" href="/"><img src="/static/logo.svg?v={{ version }}" alt="" width="34" height="34"> ScoutKeep</a>
+  <nav aria-label="{{ t('Main') }}" style="display: contents">
+    <a class="pill" href="/"{% if path == "/" %} aria-current="page"{% endif %}>{{ t("Dashboard") }}</a>
+    {% if user %}
+    <a class="pill" href="/discovered"{% if path.startswith("/discovered") %} aria-current="page"{% endif %}>{{ t("Newly discovered") }}{% if new_count %} <span class="badge">{{ new_count }}</span>{% endif %}</a>
+    <a class="pill" href="/scans"{% if path.startswith("/scans") %} aria-current="page"{% endif %}>{{ t("Scans") }}</a>
+    {% endif %}
   </nav>
+  {% block header_extra %}{% endblock %}
   <span class="lang">
     <a href="?lang=en"{% if lang == "en" %} aria-current="true"{% endif %}>EN</a>
     <a href="?lang=de"{% if lang == "de" %} aria-current="true"{% endif %}>DE</a>
   </span>
+  {% if user %}
+  <form class="inline" method="post" action="/logout">
+    <button class="pill round" type="submit" aria-label="{{ t('Log out') }}" title="{{ t('Log out') }}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+    </button>
+  </form>
+  {% else %}
+  <a class="pill" href="/login">{{ t("Log in") }}</a>
+  {% endif %}
 </header>
 <main>
 {% block content %}{% endblock %}
 </main>
+{% if toast %}
+<div class="toast" role="status" data-autohide>
+  <span>{{ toast }}</span>
+  {% if undo %}
+  <form class="inline" method="post" action="{{ undo.action }}">
+    <input type="hidden" name="state" value="{{ undo.state }}">
+    <input type="hidden" name="tab" value="{{ undo.state }}">
+    <button class="btn" type="submit">{{ t("Undo") }}</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 <footer>ScoutKeep {{ version }}</footer>
 </body>
 </html>

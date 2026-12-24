@@ -1,0 +1,8 @@
+id: minio
+name: MinIO
+icon: minio
+category: Storage
+ports: [9000, 9001]
+match:
+  - server: "MinIO"
+  - title: "MinIO Console"

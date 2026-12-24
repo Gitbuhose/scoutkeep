@@ -1,0 +1,11 @@
+id: nextcloud
+name: Nextcloud
+icon: nextcloud
+category: Documents
+ports: [80, 443]
+match:
+  - title: "Nextcloud"
+  - header: {x-nextcloud-well-known: "."}
+probe:
+  - path: /status.php
+    body: '"productname" *: *"Nextcloud"'

@@ -1,0 +1,7 @@
+id: unifi-network
+name: UniFi Network
+icon: unifi
+category: Network
+ports: [8443]
+match:
+  - title: "UniFi"

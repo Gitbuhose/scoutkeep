@@ -1,0 +1,7 @@
+id: uptime-kuma
+name: Uptime Kuma
+icon: uptime-kuma
+category: Monitoring
+ports: [3001]
+match:
+  - title: "Uptime Kuma"

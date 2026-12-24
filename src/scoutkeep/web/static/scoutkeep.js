@@ -1,1 +1,249 @@
-// Small helpers for the UI. Ctrl+K search and drag and drop follow with the dashboard.
+// Small helpers for the UI: live refresh, Ctrl+K search, tile form preview, drag and drop, toast.
+(function () {
+  "use strict";
+
+  // Live refresh: the server sends "changed" when something on screen should change; elements with
+  // hx-trigger="sk-changed from:body" then load themselves again.
+  function connectEvents() {
+    if (!window.EventSource || !document.querySelector("[hx-trigger*='sk-changed']")) return;
+    // A browser allows only 6 connections per server over HTTP/1.1, and every open stream holds one.
+    // So only a visible tab keeps its stream; a tab coming back reconnects, and the first event
+    // (how things are now) refreshes the page if something changed while it was in the background.
+    var scope = document.getElementById("scan-status") ? "scans" : "dashboard";
+    var es = null;
+    // the state token of what the page shows: from the page itself, then from the last event
+    var last = document.body.dataset.state ? JSON.stringify(document.body.dataset.state) : null;
+    var pending = null; // a change that came while a dialog was open
+    function refresh(token) {
+      last = token;
+      pending = null;
+      if (window.htmx) window.htmx.trigger(document.body, "sk-changed");
+    }
+    function open() {
+      if (es) return;
+      es = new EventSource("/events?scope=" + scope);
+      es.addEventListener("changed", function (ev) {
+        if (last === null) last = ev.data;
+        if (ev.data === last) return;
+        // nothing is reloaded under an open dialog (e.g. the search); that waits until it closes
+        if (document.querySelector(".editing") || document.querySelector("dialog[open]")) {
+          pending = ev.data;
+          return;
+        }
+        refresh(ev.data);
+      });
+    }
+    document.addEventListener("close", function (ev) {
+      if (pending !== null && ev.target.tagName === "DIALOG") refresh(pending);
+    }, true);
+    function close() {
+      if (es) { es.close(); es = null; }
+    }
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) close(); else open();
+    });
+    window.addEventListener("pagehide", close);
+    window.addEventListener("pageshow", function () { if (!document.hidden) open(); });
+    if (!document.hidden) open();
+  }
+
+  // Ctrl+K (or /): search over the tiles of the dashboard.
+  function setupFinder() {
+    var dlg = document.getElementById("finder");
+    if (!dlg) return;
+    var input = dlg.querySelector("input");
+    var list = dlg.querySelector("ul");
+    var none = dlg.querySelector(".none");
+    var selected = 0;
+
+    function tiles() {
+      return Array.prototype.slice.call(document.querySelectorAll("a.tile[data-name]"));
+    }
+    function render() {
+      var q = input.value.trim().toLowerCase();
+      var hits = tiles().filter(function (a) {
+        return !q || a.dataset.name.toLowerCase().indexOf(q) >= 0 || a.dataset.url.toLowerCase().indexOf(q) >= 0;
+      }).slice(0, 12);
+      list.textContent = "";
+      hits.forEach(function (a, i) {
+        var li = document.createElement("li");
+        var link = document.createElement("a");
+        link.href = a.href;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.setAttribute("role", "option");
+        link.setAttribute("aria-selected", i === selected ? "true" : "false");
+        link.appendChild(a.querySelector(".ico").cloneNode(true));
+        link.appendChild(document.createTextNode(a.dataset.name));
+        var small = document.createElement("small");
+        small.textContent = a.querySelector(".state") ? a.querySelector(".state").textContent : "";
+        link.appendChild(small);
+        link.addEventListener("click", function () { dlg.close(); });
+        li.appendChild(link);
+        list.appendChild(li);
+      });
+      none.hidden = hits.length > 0;
+      return hits;
+    }
+    function open() {
+      if (dlg.open) return;
+      input.value = "";
+      selected = 0;
+      render();
+      dlg.showModal();
+      input.focus();
+    }
+    document.querySelectorAll("[data-open-finder]").forEach(function (b) { b.addEventListener("click", open); });
+    document.addEventListener("keydown", function (e) {
+      var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); open(); }
+      else if (e.key === "/" && !typing && !dlg.open) { e.preventDefault(); open(); }
+    });
+    input.addEventListener("input", function () { selected = 0; render(); });
+    input.addEventListener("keydown", function (e) {
+      var links = list.querySelectorAll("a");
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!links.length) return;
+        selected = (selected + (e.key === "ArrowDown" ? 1 : links.length - 1)) % links.length;
+        links.forEach(function (l, i) { l.setAttribute("aria-selected", i === selected ? "true" : "false"); });
+        links[selected].scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (links[selected]) { window.open(links[selected].href, "_blank", "noopener"); dlg.close(); }
+      }
+    });
+  }
+
+  // Tile form: live preview of name, category and icon.
+  function setupTileForm(root) {
+    var form = (root || document).querySelector("[data-tile-form]");
+    if (!form || form.dataset.ready) return;
+    form.dataset.ready = "1";
+    var name = form.querySelector("[data-field=name]");
+    var cat = form.querySelector("[data-field=cat]");
+    var ref = form.querySelector("[data-field=icon]");
+    var pName = form.querySelector("[data-preview-name]");
+    var pCat = form.querySelector("[data-preview-cat]");
+    var pIcon = form.querySelector("[data-preview-icon]");
+
+    function letters(text) {
+      var words = text.replace(/[-_]/g, " ").split(/\s+/).filter(function (w) { return /^[\p{L}\p{N}]/u.test(w); });
+      if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+      var w = words[0] || "?";
+      return w.slice(0, 2).toUpperCase();
+    }
+    function update() {
+      var l = letters(name.value);
+      pName.textContent = name.value;
+      pCat.textContent = cat.value;
+      form.querySelectorAll("[data-choice=letter] .ico, [data-choice=lib] .ico:not(.img)").forEach(function (s) {
+        if (!s.querySelector("img")) s.textContent = l;
+      });
+      var kind = (form.querySelector("input[name=icon_kind]:checked") || {}).value;
+      var chosen = form.querySelector("[data-choice=" + kind + "] .ico");
+      if (chosen) {
+        pIcon.textContent = "";
+        var copy = chosen.cloneNode(true);
+        copy.style.width = copy.style.height = "68px";
+        copy.style.borderRadius = "22px";
+        copy.style.fontSize = "22px";
+        var img = copy.querySelector("img");
+        if (img) { img.style.width = img.style.height = "44px"; }
+        pIcon.appendChild(copy);
+      }
+    }
+    function updateLib() {
+      var span = form.querySelector("[data-choice=lib]");
+      var v = ref.value.trim().toLowerCase();
+      var ico = span.querySelector(".ico");
+      ico.textContent = "";
+      if (/^[a-z0-9][a-z0-9-]*$/.test(v)) {
+        ico.classList.add("img");
+        var img = document.createElement("img");
+        img.alt = "";
+        img.src = "/icons/lib/" + v;
+        img.onerror = function () { ico.classList.remove("img"); img.replaceWith(document.createTextNode(letters(name.value))); update(); };
+        img.onload = update;
+        ico.appendChild(img);
+      } else {
+        ico.classList.remove("img");
+        ico.textContent = letters(name.value);
+      }
+      update();
+    }
+    name.addEventListener("input", update);
+    cat.addEventListener("input", update);
+    var timer;
+    ref.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        updateLib();
+        var lib = form.querySelector("input[name=icon_kind][value=lib]");
+        if (ref.value.trim()) lib.checked = true;
+        update();
+      }, 300);
+    });
+    form.querySelectorAll("input[name=icon_kind]").forEach(function (r) { r.addEventListener("change", update); });
+    update();
+  }
+
+  // Edit mode: drag tiles (also into another category) and categories.
+  function setupSortable() {
+    var cats = document.querySelector(".editing[data-sortable-cats]");
+    if (!cats || !window.Sortable) return;
+    function save() {
+      var payload = { categories: [] };
+      cats.querySelectorAll("[data-cat]").forEach(function (sec) {
+        payload.categories.push({
+          id: Number(sec.dataset.cat),
+          tiles: Array.prototype.map.call(sec.querySelectorAll("[data-tile]"), function (t) { return Number(t.dataset.tile); })
+        });
+      });
+      fetch("/tiles/order", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+    }
+    // forceFallback: Sortable's own mouse/touch dragging instead of the browser's drag and drop,
+    // which behaves the same in every browser (and can be driven by browser tests)
+    var common = { animation: 150, forceFallback: true, onEnd: save };
+    window.Sortable.create(cats, Object.assign({ handle: "[data-cat-handle]", draggable: "[data-cat]" }, common));
+    cats.querySelectorAll("[data-tiles]").forEach(function (box) {
+      window.Sortable.create(box, Object.assign({ group: "tiles", draggable: "[data-tile]", filter: "a, button, input", preventOnFilter: false }, common));
+    });
+  }
+
+  // Newly discovered: mark the card whose accept form is open.
+  function setupCards() {
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest("[data-select-card]");
+      if (!a) return;
+      document.querySelectorAll(".card.selected").forEach(function (c) { c.classList.remove("selected"); });
+      a.closest(".card").classList.add("selected");
+    });
+    document.body.addEventListener("htmx:afterSwap", function (e) {
+      setupTileForm(e.detail.target);
+      if (e.detail.target.id === "side" && window.matchMedia("(max-width: 900px)").matches) {
+        e.detail.target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  }
+
+  function setupToast() {
+    var t = document.querySelector("[data-autohide]");
+    if (!t) return;
+    setTimeout(function () { t.classList.add("gone"); setTimeout(function () { t.remove(); }, 600); }, 8000);
+    if (location.search.indexOf("toast=") >= 0 && history.replaceState) {
+      var u = new URL(location.href);
+      ["toast", "svc", "prev"].forEach(function (k) { u.searchParams.delete(k); });
+      history.replaceState(null, "", u.pathname + (u.search || ""));
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    connectEvents();
+    setupFinder();
+    setupTileForm();
+    setupSortable();
+    setupCards();
+    setupToast();
+  });
+})();

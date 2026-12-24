@@ -1,0 +1,8 @@
+id: cockpit
+name: Cockpit
+icon: cockpit
+category: Infrastructure
+ports: [9090]
+match:
+  - title: "^Cockpit"
+  - body: '(?:href|src)=["''][^"'']*cockpit/static/'

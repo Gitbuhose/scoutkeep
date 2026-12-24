@@ -1,0 +1,24 @@
+# Optional: the worker gets its own address in an existing Docker network, for example a macvlan
+# network in which the other containers have their own addresses in the server network.
+#
+# Why: a macvlan network keeps the Docker host away from its own macvlan containers. With the default
+# bridge (or the host network) the worker scans through the host and does not reach the containers
+# on this host; with its own address in the same network it does (containers in one macvlan network
+# talk to each other). The other way round, it does not reach services published on the host's own
+# address then; add those as tiles by hand.
+#
+# Use, in deploy/docker/.env (see env.example):
+#   COMPOSE_FILE=compose.yaml:compose.lan.yaml
+#   SK_NETWORK=<name of the existing network, see: docker network ls>
+#   SK_WORKER_IP=<a free address in that network>
+
+services:
+  worker:
+    networks:
+      lan:
+        ipv4_address: ${SK_WORKER_IP:?set SK_WORKER_IP in .env}
+
+networks:
+  lan:
+    external: true
+    name: ${SK_NETWORK:?set SK_NETWORK in .env}

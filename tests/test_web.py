@@ -2,14 +2,37 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
-from scoutkeep import worker
+from scoutkeep import auth, db, worker
+from scoutkeep.models import Category, ScanRun, Service, Tile
+from scoutkeep.settings import load_scan
 from scoutkeep.web.app import create_app
 
+PASSWORD = "secret-password"
 
-def client() -> TestClient:
-    return TestClient(create_app())
+
+def client(**kw) -> TestClient:
+    return TestClient(create_app(**kw), follow_redirects=False)
+
+
+@pytest.fixture
+def admin():
+    """A client that is logged in as admin."""
+    with client() as c:
+        r = c.post("/setup", data={"password": PASSWORD, "password2": PASSWORD})
+        assert r.status_code == 303
+        yield c
+
+
+def add_service(**kw) -> int:
+    with db.session() as s, s.begin():
+        svc = Service(**{"host": "192.0.2.10", "port": 3000, "scheme": "http", "state": "new", **kw})
+        s.add(svc)
+        s.flush()
+        return svc.id
 
 
 def test_healthz_migrates_and_answers():
@@ -20,15 +43,15 @@ def test_healthz_migrates_and_answers():
     assert r.json()["worker_running"] is False
 
 
-def test_index_english_by_default():
+def test_dashboard_english_by_default_and_public():
     with client() as c:
         r = c.get("/", headers={"accept-language": "fr"})
     assert r.status_code == 200
     assert "No services yet." in r.text
-    assert "not running" in r.text
+    assert "Log in" in r.text
 
 
-def test_index_german_from_browser_and_switch():
+def test_dashboard_german_from_browser_and_switch():
     with client() as c:
         assert "Noch keine Dienste." in c.get("/", headers={"accept-language": "de-DE,de;q=0.9"}).text
         r = c.get("/?lang=en", headers={"accept-language": "de"})
@@ -36,15 +59,395 @@ def test_index_german_from_browser_and_switch():
         assert r.cookies.get("lang") == "en"
 
 
-def test_index_shows_running_worker():
+def test_dashboard_can_require_login(monkeypatch):
+    monkeypatch.setenv("SCOUTKEEP_PUBLIC_DASHBOARD", "false")
+    from scoutkeep.config import get_settings
+
+    get_settings.cache_clear()
     with client() as c:
-        worker.beat(started_at=datetime(2026, 1, 1))
-        r = c.get("/")
-        assert ">running<" in r.text
-        assert c.get("/healthz").json()["worker_running"] is True
+        assert c.get("/").headers["location"] == "/setup"
+        c.post("/setup", data={"password": PASSWORD, "password2": PASSWORD})
+        assert c.get("/").status_code == 200
+        c.post("/logout")
+        assert c.get("/").headers["location"].startswith("/login")
+
+
+def test_admin_pages_need_login_and_setup_comes_first():
+    with client() as c:
+        assert c.get("/scans").headers["location"] == "/setup"
+        assert c.get("/login").headers["location"] == "/setup"
+        r = c.post("/setup", data={"password": PASSWORD, "password2": "other"})
+        assert "differ" in r.text
+        r = c.post("/setup", data={"password": "short", "password2": "short"})
+        assert "8 characters" in r.text
+        c.post("/setup", data={"password": PASSWORD, "password2": PASSWORD})
+        assert c.get("/scans").status_code == 200
+        assert c.get("/setup").headers["location"] == "/login"  # only once
+        c.post("/logout")
+        assert c.get("/discovered").headers["location"] == "/login?next=/discovered"
+
+
+def test_login(admin):
+    admin.post("/logout")
+    r = admin.post("/login", data={"name": "admin", "password": "wrong", "next": "/scans"})
+    assert r.status_code == 200 and "wrong" in r.text
+    r = admin.post("/login", data={"name": "admin", "password": PASSWORD, "next": "//evil.example.com"})
+    assert r.headers["location"] == "/"  # no open redirect
+    r = admin.post("/login", data={"name": "admin", "password": PASSWORD, "next": "/scans"})
+    assert r.headers["location"] == "/scans"
+    assert admin.get("/scans").status_code == 200
+
+
+def test_foreign_origin_is_refused(admin):
+    r = admin.post("/scans/start", headers={"origin": "https://evil.example.com"})
+    assert r.status_code == 403
+    r = admin.post("/scans/ports", data={"ports": "80"}, headers={"origin": "http://testserver"})
+    assert r.status_code == 303
+
+
+def test_scan_settings(admin):
+    assert "Add a scan range first." in admin.post("/scans/start").headers["location"].replace("%20", " ")
+    admin.post("/scans/ranges", data={"name": "Server network", "spec": "192.0.2.0/24"})
+    r = admin.post("/scans/ranges", data={"name": "huge", "spec": "192.0.0.0/8"})
+    assert "error=" in r.headers["location"]
+    admin.post("/scans/exclusions", data={"address": "192.0.2.1", "note": "Gateway"})
+    admin.post("/scans/ports", data={"ports": "80, 443 8000-8002"})
+    assert "error=" in admin.post("/scans/ports", data={"ports": "http"}).headers["location"]
+    admin.post("/scans/speed", data={"concurrency": "5000", "rate": "50", "timeout": "0.5"})
+    with db.session() as s:
+        cfg = load_scan(s)
+    assert [r.spec for r in cfg.ranges] == ["192.0.2.0/24"]
+    assert [(e.address, e.note) for e in cfg.exclusions] == [("192.0.2.1", "Gateway")]
+    assert cfg.ports == [80, 443, 8000, 8001, 8002]
+    assert (cfg.concurrency, cfg.rate, cfg.timeout) == (256, 50, 0.5)
+    page = admin.get("/scans").text
+    assert "Server network" in page and "254 addresses in all." in page
+
+    admin.post("/scans/start")
+    admin.post("/scans/start")  # no second queued scan
+    with db.session() as s:
+        runs = list(s.scalars(select(ScanRun)))
+    assert [(r.status, r.trigger) for r in runs] == [("queued", "manual")]
+    admin.post("/scans/cancel")
+    with db.session() as s:
+        assert s.scalars(select(ScanRun)).one().status == "cancelled"
+    admin.post("/scans/ranges/0/delete")
+    with db.session() as s:
+        assert load_scan(s).ranges == []
+
+
+def test_scans_page_shows_worker_state(admin):
+    assert "The scanner is not running." in admin.get("/scans").text
+    worker.beat(started_at=datetime(2026, 1, 1))
+    assert "The scanner is not running." not in admin.get("/scans").text
+
+
+def test_discovered_accept_and_undo(admin):
+    sid = add_service(title="Grafana", fingerprint="grafana", match_reason="title")
+    page = admin.get("/discovered").text
+    assert "Grafana" in page and "Recognised by its fingerprint: the page title." in page
+    form = admin.get(f"/discovered/{sid}/accept", headers={"hx-request": "true"}).text
+    assert 'value="Grafana"' in form and 'value="grafana"' in form and 'value="Monitoring"' in form
+    r = admin.post(
+        f"/discovered/{sid}/accept",
+        data={
+            "name": "Grafana",
+            "category": "Monitoring",
+            "url": "http://192.0.2.10:3000/",
+            "icon_kind": "lib",
+            "icon_ref": "grafana",
+        },
+    )
+    assert "toast=accepted" in r.headers["location"]
+    with db.session() as s:
+        tile = s.scalars(select(Tile)).one()
+        assert (tile.name, tile.category.name, tile.icon_kind, tile.icon_ref) == (
+            "Grafana",
+            "Monitoring",
+            "lib",
+            "grafana",
+        )
+        assert s.get(Service, sid).state == "accepted"
+    dash = admin.get("/").text
+    assert "Grafana" in dash and "/icons/lib/grafana" in dash
+    # undo: the tile and its (now empty) category go again
+    admin.post(f"/discovered/{sid}/state", data={"state": "new"})
+    with db.session() as s:
+        assert s.scalars(select(Tile)).first() is None
+        assert s.scalars(select(Category)).first() is None
+        assert s.get(Service, sid).state == "new"
+
+
+def test_accept_validates(admin):
+    sid = add_service()
+    r = admin.post(
+        f"/discovered/{sid}/accept", data={"name": "x", "category": "c", "url": "javascript:alert(1)"}
+    )
+    assert "error=" in r.headers["location"]
+    page = admin.get(r.headers["location"]).text
+    assert "The address has to start with http:// or https://." in page
+    with db.session() as s:
+        assert s.scalars(select(Tile)).first() is None
+
+
+def test_later_ignore_restore(admin):
+    sid = add_service()
+    r = admin.post(f"/discovered/{sid}/state", data={"state": "later", "tab": "new"})
+    assert "prev=new" in r.headers["location"]
+    assert "Later · 1" in admin.get("/discovered?tab=later").text
+    admin.post(f"/discovered/{sid}/state", data={"state": "ignored"})
+    assert "Hidden · 1" in admin.get("/discovered").text
+    admin.post(f"/discovered/{sid}/state", data={"state": "new"})
+    assert admin.post(f"/discovered/{sid}/state", data={"state": "accepted"}).status_code == 400
+    with db.session() as s:
+        assert s.get(Service, sid).state == "new"
+
+
+def test_redirecting_start_page_is_not_suggested(admin):
+    add_service(port=80, redirect="https://192.0.2.10/")
+    add_service(port=443, scheme="https", title="Proxmox")
+    add_service(port=8080, redirect="https://sso.example.com/")
+    page = admin.get("/discovered").text
+    assert "192.0.2.10:443" in page and "192.0.2.10:8080" in page
+    assert "192.0.2.10:80<" not in page
+
+
+def test_banner_on_dashboard(admin):
+    add_service(fingerprint="grafana")
+    add_service(port=5000, title="Index of /")
+    r = admin.get("/", headers={"accept-language": "de"})
+    assert "Schau mal, 2 neue Dienste!" in r.text and "Grafana und 1 weitere." in r.text
+
+
+def test_tiles_by_hand_edit_order_delete(admin):
+    r = admin.post(
+        "/tiles",
+        data={"name": "Router", "category": "Network", "url": "https://192.0.2.1/", "icon_kind": "letter"},
+    )
+    assert r.headers["location"] == "/?edit=1"
+    admin.post("/tiles", data={"name": "NAS", "category": "Storage", "url": "http://192.0.2.5:5000/"})
+    with db.session() as s:
+        router, nas = s.scalars(select(Tile).order_by(Tile.id)).all()
+        net, storage = router.category_id, nas.category_id
+    assert "Router" in admin.get("/?edit=1").text
+    admin.post(
+        f"/tiles/{nas.id}",
+        data={
+            "name": "NAS 2",
+            "category": "Network",
+            "url": "http://192.0.2.5:5000/",
+            "icon_kind": "lib",
+            "icon_ref": "synology",
+        },
+    )
+    with db.session() as s:
+        nas2 = s.get(Tile, nas.id)
+        assert (nas2.name, nas2.category_id, nas2.icon_ref) == ("NAS 2", net, "synology")
+        assert s.get(Category, storage) is None  # empty category is gone
+    r = admin.post("/tiles/order", json={"categories": [{"id": net, "tiles": [nas.id, router.id]}]})
+    assert r.json() == {"ok": True}
+    with db.session() as s:
+        assert [t.id for t in s.scalars(select(Tile).order_by(Tile.position))] == [nas.id, router.id]
+    admin.post(f"/categories/{net}", data={"name": "Netzwerk"})
+    admin.post(f"/tiles/{router.id}/delete")
+    with db.session() as s:
+        assert s.get(Category, net).name == "Netzwerk"
+        assert [t.name for t in s.scalars(select(Tile))] == ["NAS 2"]
+    assert admin.post("/tiles/order", json={"bad": 1}).status_code == 400
+
+
+def test_hand_made_tile_takes_over_a_suggestion(admin):
+    sid = add_service(port=8123)
+    admin.post("/tiles", data={"name": "HA", "category": "Home", "url": "http://192.0.2.10:8123/"})
+    with db.session() as s:
+        assert s.get(Service, sid).state == "accepted"
+
+
+def test_deleting_a_tile_puts_the_service_under_later(admin):
+    sid = add_service()
+    admin.post(
+        f"/discovered/{sid}/accept", data={"name": "G", "category": "C", "url": "http://192.0.2.10:3000/"}
+    )
+    with db.session() as s:
+        tid = s.scalars(select(Tile.id)).one()
+    admin.post(f"/tiles/{tid}/delete")
+    with db.session() as s:
+        assert s.get(Service, sid).state == "later"
+
+
+def test_order_needs_login():
+    with client() as c:
+        assert c.post("/tiles/order", json={"categories": []}).status_code == 403
+
+
+def test_tile_status_on_dashboard(admin):
+    with db.session() as s, s.begin():
+        cat = Category(name="Infra", position=1)
+        s.add(Tile(name="Up", url="http://192.0.2.2/", category=cat, online=True, latency_ms=3.2))
+        s.add(
+            Tile(
+                name="Gone",
+                url="http://192.0.2.3/",
+                category=cat,
+                online=False,
+                last_seen=datetime(2020, 1, 1),
+            )
+        )
+    page = admin.get("/", headers={"accept-language": "de"}).text
+    assert "1 von 2 Diensten sind wach" in page
+    assert ">wach<" in page and "schläft seit" in page and 'class="tile off"' in page
+
+
+def test_service_favicon_is_served_safely(admin):
+    sid = add_service(favicon=b"<svg xmlns='http://www.w3.org/2000/svg'/>", favicon_type="image/svg+xml")
+    r = admin.get(f"/icons/service/{sid}")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/svg+xml"
+    assert "sandbox" in r.headers["content-security-policy"]
+    assert admin.get(f"/icons/service/{add_service(port=1)}").status_code == 404
+
+
+def test_library_icon_from_cache_and_bad_names(admin, data_dir):
+    (data_dir / "icons").mkdir()
+    (data_dir / "icons" / "grafana.svg").write_bytes(b"<svg/>")
+    r = admin.get("/icons/lib/grafana")
+    assert (
+        r.status_code == 200 and r.content == b"<svg/>" and "sandbox" in r.headers["content-security-policy"]
+    )
+    assert admin.get("/icons/lib/..%2Fscoutkeep.db").status_code == 404
+    assert admin.get("/icons/lib/UPPER").status_code == 404
+
+
+def test_library_icon_is_fetched_once(admin, data_dir, monkeypatch):
+    import httpx
+
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if request.url.path.endswith(".svg") or "dashy" not in request.url.path:
+            return httpx.Response(404)
+        return httpx.Response(200, content=b"\x89PNG fake")
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    assert admin.get("/icons/lib/dashy").content == b"\x89PNG fake"
+    assert admin.get("/icons/lib/dashy").status_code == 200
+    assert [c.rsplit("/", 2)[-2:] for c in calls] == [["svg", "dashy.svg"], ["png", "dashy.png"]]
+    assert (data_dir / "icons" / "dashy.png").is_file()
+    assert admin.get("/icons/lib/nothing-here").status_code == 404
+    n = len(calls)
+    assert admin.get("/icons/lib/nothing-here").status_code == 404
+    assert len(calls) == n  # a miss is remembered for a while
+
+
+def test_events_stream():
+    with TestClient(create_app(events_limit=1)) as c:
+        r = c.get("/events")
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert "event: changed" in r.text
+
+
+def test_parts(admin):
+    assert 'id="dashboard-body"' in admin.get("/part/dashboard").text
+    assert 'id="awake"' in admin.get("/part/dashboard").text
+    assert 'id="scan-status"' in admin.get("/part/scan-status").text
 
 
 def test_static_files():
     with client() as c:
-        assert c.get("/static/vendor/htmx-2.0.4.min.js").status_code == 200
-        assert c.get("/static/scoutkeep.css").status_code == 200
+        for path in (
+            "/static/vendor/htmx-2.0.4.min.js",
+            "/static/vendor/sortable-1.15.7.min.js",
+            "/static/vendor/nunito-latin-wght.woff2",
+            "/static/scoutkeep.css",
+            "/static/scoutkeep.js",
+        ):
+            assert c.get(path).status_code == 200, path
+
+
+def test_admin_cli(monkeypatch, capsys):
+    answers = iter([PASSWORD, PASSWORD])
+    monkeypatch.setattr(auth.getpass, "getpass", lambda _prompt: next(answers))
+    assert auth.admin_main(["set-password"]) == 0
+    with db.session() as s:
+        assert auth.authenticate(s, "admin", PASSWORD)
+
+
+def test_tile_edit_with_bad_input_goes_back_to_the_form(admin):
+    admin.post("/tiles", data={"name": "Router", "category": "Network", "url": "https://192.0.2.1/"})
+    with db.session() as s:
+        tid = s.scalars(select(Tile.id)).one()
+    r = admin.post(f"/tiles/{tid}", data={"name": "", "category": "Network", "url": "https://192.0.2.1/"})
+    assert r.status_code == 303 and r.headers["location"].startswith(f"/tiles/{tid}/edit?error=")
+
+
+def test_setup_refuses_a_sandboxed_foreign_page():
+    with client() as c:
+        r = c.post("/setup", data={"password": PASSWORD, "password2": PASSWORD}, headers={"origin": "null"})
+        assert r.status_code == 403
+        with db.session() as s:
+            assert not auth.admin_exists(s)
+
+
+def test_origin_behind_a_reverse_proxy(admin):
+    h = {"origin": "https://scout.example.com", "x-forwarded-host": "scout.example.com, inner.example.com"}
+    assert admin.post("/scans/ports", data={"ports": "80"}, headers=h).status_code == 303
+
+
+def test_range_errors_are_german(admin):
+    r = admin.post(
+        "/scans/ranges", data={"name": "x", "spec": "192.0.0.0/8"}, headers={"accept-language": "de"}
+    )
+    page = admin.get(r.headers["location"], headers={"accept-language": "de"}).text
+    assert "mehr als 4096 Adressen" in page
+
+
+def test_icons_and_events_follow_the_login_rule(monkeypatch):
+    monkeypatch.setenv("SCOUTKEEP_PUBLIC_DASHBOARD", "false")
+    from scoutkeep.config import get_settings
+
+    get_settings.cache_clear()
+    sid = None
+    with client() as c:
+        sid = add_service(favicon=b"\x89PNG", favicon_type="image/png", state="accepted")  # a tile's
+        assert c.get(f"/icons/service/{sid}").status_code == 403
+        assert c.get("/icons/lib/grafana").status_code == 403
+        assert c.get("/events").status_code == 403
+
+
+def test_favicon_of_a_suggestion_needs_login():
+    with client() as c:
+        sid = add_service(favicon=b"\x89PNG", favicon_type="image/png")
+        assert c.get(f"/icons/service/{sid}").status_code == 403  # not on the dashboard yet
+        with db.session() as s, s.begin():
+            s.get(Service, sid).state = "accepted"
+        assert c.get(f"/icons/service/{sid}").status_code == 200
+
+
+def test_pages_carry_the_state_the_live_stream_compares_with(admin):
+    from scoutkeep.web.app import state_token
+
+    with db.session() as s:
+        dash, scans = state_token(s), state_token(s, progress=True)
+    assert f'<body data-state="{dash}">' in admin.get("/").text
+    assert f'<body data-state="{scans}">' in admin.get("/scans").text
+    admin.post("/logout", headers={"origin": "http://testserver"})
+    assert '<body data-state="">' in admin.get("/login").text  # nothing to learn for outsiders
+
+
+def test_dashboard_events_ignore_scan_progress():
+    from scoutkeep import discovery
+    from scoutkeep.web.app import state_token
+
+    with client():
+        pass  # migrates
+    with db.session() as s, s.begin():
+        run = discovery.request_scan(s)
+        run.status = "running"
+    with db.session() as s:
+        dash, scans = state_token(s), state_token(s, progress=True)
+    with db.session() as s, s.begin():
+        s.get(ScanRun, run.id).done = 500
+    with db.session() as s:
+        assert state_token(s) == dash
+        assert state_token(s, progress=True) != scans

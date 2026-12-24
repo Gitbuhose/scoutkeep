@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 from datetime import datetime
 
@@ -9,7 +10,11 @@ from sqlalchemy import inspect, text
 from scoutkeep import db, worker
 from scoutkeep.config import get_settings
 
+TEST_DB = os.environ.get("SCOUTKEEP_TEST_DATABASE_URL", "")
+sqlite_only = pytest.mark.skipif(bool(TEST_DB), reason="SQLite only")
 
+
+@sqlite_only
 def test_default_url_is_sqlite_in_data_dir(data_dir):
     assert db.get_engine().url.database == str(data_dir / "scoutkeep.db")
 
@@ -22,6 +27,7 @@ def test_migrate_creates_tables_and_is_repeatable():
     assert db.schema_is_current(engine)
 
 
+@sqlite_only
 def test_sqlite_uses_wal():
     with db.get_engine().connect() as conn:
         assert conn.execute(text("PRAGMA journal_mode")).scalar() == "wal"
@@ -50,9 +56,49 @@ def test_config_file_and_env_precedence(data_dir, monkeypatch):
     assert (s.web_port, s.scan_interval, s.log_level) == (9000, 300, "DEBUG")
 
 
+def test_downgrade_and_upgrade_again():
+    from alembic import command
+
+    db.migrate()
+    with db.get_engine().begin() as conn:
+        command.downgrade(db.alembic_config(conn), "base")
+    assert set(inspect(db.get_engine()).get_table_names()) <= {"alembic_version"}
+    db.migrate()
+    assert db.schema_is_current(db.get_engine())
+
+
 def test_worker_writes_heartbeat():
     db.migrate()
     worker.beat(started_at=datetime(2026, 1, 1))
     worker.beat(started_at=datetime(2026, 1, 1))
     with db.get_engine().connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM worker_heartbeat")).scalar() == 1
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected_ports", "expected_concurrency"),
+    [
+        # the old defaults, untouched: they become the new ones
+        ([80, 443, 3000, 5000, 8000, 8006, 8080, 8096, 8123, 8443, 9000, 9443], None, 128),
+        # a list someone changed stays as it is
+        ([80, 443, 8080], [80, 443, 8080], 128),
+    ],
+)
+def test_migration_0003_brings_old_default_ports_up_to_date(stored, expected_ports, expected_concurrency):
+    import json
+
+    from alembic import command
+
+    from scoutkeep.settings import DEFAULT_PORTS, load_scan
+
+    with db.get_engine().begin() as conn:
+        command.upgrade(db.alembic_config(conn), "0002")
+    old = {"ranges": [{"name": "lan", "spec": "192.0.2.0/24"}], "exclusions": [], "ports": stored}
+    old |= {"concurrency": 64, "rate": 200, "timeout": 1.0}
+    with db.get_engine().begin() as conn:
+        conn.execute(text("INSERT INTO setting VALUES ('scan', :v)"), {"v": json.dumps(old)})
+    db.migrate()
+    with db.session() as s:
+        cfg = load_scan(s)
+    assert cfg.ports == (expected_ports or DEFAULT_PORTS)
+    assert cfg.concurrency == expected_concurrency and cfg.ranges[0].spec == "192.0.2.0/24"

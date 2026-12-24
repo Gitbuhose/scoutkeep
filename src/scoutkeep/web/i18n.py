@@ -9,19 +9,244 @@ from __future__ import annotations
 LANGS = ("en", "de")
 
 DE = {
+    # navigation and general
     "Dashboard": "Dashboard",
     "Newly discovered": "Neu entdeckt",
-    "Settings": "Einstellungen",
-    "No services yet.": "Noch keine Dienste.",
-    "Once the first scan has run, the services it finds show up under Newly discovered.": (
-        "Nach dem ersten Scan erscheinen die gefundenen Dienste unter Neu entdeckt."
-    ),
+    "Scans": "Scans",
+    "Main": "Hauptmenü",
+    "Log in": "Anmelden",
+    "Log out": "Abmelden",
+    "Edit": "Bearbeiten",
+    "Done": "Fertig",
+    "Undo": "Rückgängig",
+    "Save": "Speichern",
+    "Saved.": "Gespeichert.",
+    "Cancel": "Abbrechen",
+    "Remove": "Entfernen",
+    "Rename": "Umbenennen",
+    "Name": "Name",
+    "Password": "Passwort",
     "Scanner": "Scanner",
     "running": "läuft",
     "not running": "läuft nicht",
     "never seen": "noch nie gesehen",
     "last seen {t}": "zuletzt gesehen {t}",
-    "Comes with a later version.": "Kommt mit einer späteren Version.",
+    # times
+    "today {time}": "heute {time}",
+    "yesterday {time}": "gestern {time}",
+    "for {n} minute": "seit {n} Minute",
+    "for {n} minutes": "seit {n} Minuten",
+    "for {n} hour": "seit {n} Stunde",
+    "for {n} hours": "seit {n} Stunden",
+    "for {n} day": "seit {n} Tag",
+    "for {n} days": "seit {n} Tagen",
+    # dashboard
+    "Good morning!": "Guten Morgen!",
+    "Good day!": "Guten Tag!",
+    "Good evening!": "Guten Abend!",
+    "Where to?": "Wohin geht's?",
+    "{n} of {total} services are awake": "{n} von {total} Diensten sind wach",
+    "Find and open a service": "Dienst suchen und öffnen",
+    "Ctrl K": "Strg K",
+    "Name or address": "Name oder Adresse",
+    "Nothing found.": "Nichts gefunden.",
+    "Look, {n} new services!": "Schau mal, {n} neue Dienste!",
+    "Look, a new service!": "Schau mal, ein neuer Dienst!",
+    "{names} and {n} more.": "{names} und {n} weitere.",
+    "ScoutKeep does not know them yet.": "ScoutKeep kennt sie noch nicht.",
+    "Bring them to the dashboard": "Aufs Dashboard holen",
+    "No services yet.": "Noch keine Dienste.",
+    "Once the first scan has run, the services it finds show up under Newly discovered.": (
+        "Nach dem ersten Scan erscheinen die gefundenen Dienste unter Neu entdeckt."
+    ),
+    "Tell ScoutKeep where to look, then it finds the services by itself.": (
+        "Sag ScoutKeep, wo es suchen soll, dann findet es die Dienste von selbst."
+    ),
+    "Set up scan ranges": "Scanbereiche einrichten",
+    "awake": "wach",
+    "asleep {ago}": "schläft {ago}",
+    "not reachable": "nicht erreichbar",
+    "not checked yet": "noch nicht geprüft",
+    "Drag tiles to sort them or into another category. Drag a category by its handle.": (
+        "Kacheln ziehen, um sie zu sortieren oder in eine andere Kategorie zu legen. "
+        "Kategorien am Griff ziehen."
+    ),
+    "+ Add a tile yourself": "+ Selbst eine Kachel anlegen",
+    "Move category": "Kategorie verschieben",
+    "Category name": "Name der Kategorie",
+    # newly discovered
+    "Look what ScoutKeep has found": "Schau mal, was ScoutKeep gefunden hat",
+    "These services turned up on the round at {time}.": "Diese Dienste sind beim Rundgang {time} aufgetaucht.",
+    "Nothing lands on the dashboard without you.": "Nichts landet ohne dich auf dem Dashboard.",
+    "Lists": "Listen",
+    "New": "Neu",
+    "Later": "Später",
+    "Hidden": "Ausgeblendet",
+    "recognised": "erkannt",
+    "unknown": "unbekannt",
+    "Server: {server}": "Server: {server}",
+    "seen {when}": "gesehen {when}",
+    "To the dashboard …": "Aufs Dashboard …",
+    "Don't show again": "Nicht mehr zeigen",
+    "Suggest it again": "Doch wieder vorschlagen",
+    "All done. Nothing is waiting for you here.": "Alles erledigt. Hier wartet nichts mehr auf dich.",
+    "How does ScoutKeep find these?": "Wie findet ScoutKeep das?",
+    "It knocks on the usual ports in the server network and reads the title, favicon and server name "
+    "of web pages.": (
+        "Es klopft im Server-Netz an die üblichen Ports und liest bei Webseiten Titel, Favicon und "
+        "Server-Kennung."
+    ),
+    "It recognises known services by their fingerprint. Unknown ones show up as “Web service on IP:port”.": (
+        "Bekannte Dienste erkennt es an ihrem Fingerabdruck. Unbekannte zeigt es dir als "
+        "„Webdienst auf IP:Port“."
+    ),
+    "What you no longer want to see stays away in later scans too.": (
+        "Was du nicht mehr sehen willst, bleibt auch bei späteren Scans weg."
+    ),
+    "Web service on {address}": "Webdienst auf {address}",
+    "Service on {address}": "Dienst auf {address}",
+    "ScoutKeep does not know this one yet. It read the title and favicon anyway.": (
+        "Den kennt ScoutKeep noch nicht. Titel und Favicon hat es trotzdem gelesen."
+    ),
+    "The port is open, but it does not answer HTTP.": "Der Port ist offen, antwortet aber nicht auf HTTP.",
+    "Recognised by its fingerprint: the page title.": "Erkannt am Fingerabdruck: am Seitentitel.",
+    "Recognised by its fingerprint: the server names itself.": "Erkannt am Fingerabdruck: der Server nennt sich so.",
+    "Recognised by its fingerprint: the content of the page.": "Erkannt am Fingerabdruck: am Inhalt der Seite.",
+    "Recognised by its fingerprint: {path} answers like it.": "Erkannt am Fingerabdruck: {path} meldet sich passend.",
+    "Recognised by its fingerprint: a header.": "Erkannt am Fingerabdruck: an einer Kopfzeile.",
+    "“{name}” is on the dashboard now.": "„{name}“ ist jetzt auf dem Dashboard.",
+    "{name} waits under Later.": "{name} wartet unter „Später“.",
+    "{name} will not be shown again.": "{name} wird nicht mehr gezeigt.",
+    "{name} is back under New.": "{name} ist wieder unter „Neu“.",
+    "{name} is off the dashboard again.": "{name} ist wieder vom Dashboard.",
+    "Tile deleted.": "Kachel gelöscht.",
+    # tile form
+    "Tile": "Kachel",
+    "This is how the tile will look": "So soll die Kachel aussehen",
+    "Category": "Kategorie",
+    "Address": "Adresse",
+    "Icon": "Icon",
+    "Collection": "Sammlung",
+    "Favicon": "Favicon",
+    "Letters": "Buchstaben",
+    "Name in the icon collection": "Name in der Icon-Sammlung",
+    "Names as on dashboardicons.com, e.g. proxmox or home-assistant.": (
+        "Namen wie auf dashboardicons.com, z. B. proxmox oder home-assistant."
+    ),
+    "Create tile": "Kachel anlegen",
+    "Save tile": "Kachel speichern",
+    "Please give the tile a name.": "Bitte gib der Kachel einen Namen.",
+    "The address has to start with http:// or https://.": "Die Adresse muss mit http:// oder https:// beginnen.",
+    # suggested categories (fingerprint files)
+    "Tools": "Werkzeuge",
+    "Infrastructure": "Infrastruktur",
+    "Smart home": "Smart Home",
+    "Network": "Netzwerk",
+    "Media": "Fotos, Filme, Musik",
+    "Monitoring": "Überwachung",
+    "Storage": "Speicher",
+    "Documents": "Dokumente",
+    "Development": "Entwicklung",
+    # scans
+    "The scanner is not running.": "Der Scanner läuft nicht.",
+    "Scans wait until the process scoutkeep-worker runs again.": (
+        "Scans warten, bis der Prozess scoutkeep-worker wieder läuft."
+    ),
+    "Last sign of life: {when}.": "Zuletzt gemeldet: {when}.",
+    "ScoutKeep is about to start …": "ScoutKeep legt gleich los …",
+    "The scanner picks up the round within a few seconds.": "Der Scanner übernimmt den Rundgang in wenigen Sekunden.",
+    "ScoutKeep is having a look …": "ScoutKeep schaut gerade nach …",
+    "ScoutKeep is having a look.": "ScoutKeep schaut nach.",
+    "{done} of {total} connections, {found} open ports so far. You can use ScoutKeep as usual meanwhile.": (
+        "{done} von {total} Verbindungen, {found} offene Ports bisher. Du kannst ScoutKeep dabei ganz "
+        "normal benutzen."
+    ),
+    "Progress": "Fortschritt",
+    "Where should ScoutKeep look?": "Wo soll ScoutKeep suchen?",
+    "Add the server network below, then ScoutKeep goes round by itself.": (
+        "Trag unten das Server-Netz ein, dann macht ScoutKeep seine Rundgänge von selbst."
+    ),
+    "All quiet in the network.": "Alles ruhig im Netz.",
+    "The last round did not finish.": "Der letzte Rundgang ist nicht fertig geworden.",
+    "Last round {when}, {secs}, {n} services found.": "Letzter Rundgang {when}, {secs}, {n} Dienste gefunden.",
+    "The next one starts at {time}.": "Der nächste startet um {time} Uhr.",
+    "Ready for the first round.": "Bereit für den ersten Rundgang.",
+    "It starts by itself at {time}, or right now with the button.": (
+        "Er startet von selbst um {time} Uhr oder gleich mit dem Knopf."
+    ),
+    "Stop": "Anhalten",
+    "Look now": "Jetzt nachsehen",
+    "The scan stops.": "Der Scan hält an.",
+    "Add a scan range first.": "Bitte zuerst einen Scanbereich eintragen.",
+    "Where ScoutKeep looks": "Wo ScoutKeep sucht",
+    "No range yet.": "Noch kein Bereich.",
+    "{n} addresses in all.": "{n} Adressen insgesamt.",
+    "Name, e.g. Server network": "Name, z. B. Server-Netz",
+    "Name of the range": "Name des Bereichs",
+    "Range: CIDR or from-to": "Bereich: CIDR oder von-bis",
+    "+ Add range": "+ Bereich hinzufügen",
+    "CIDR (192.0.2.0/24), span (192.0.2.10-192.0.2.99) or one address; at most 4096 addresses per range.": (
+        "CIDR (192.0.2.0/24), Spanne (192.0.2.10-192.0.2.99) oder eine Adresse; höchstens 4096 "
+        "Adressen je Bereich."
+    ),
+    "Don't knock here": "Hier nicht klopfen",
+    "Address or range to skip": "Adresse oder Bereich, der übersprungen wird",
+    "Note, e.g. Gateway": "Notiz, z. B. Gateway",
+    "Note": "Notiz",
+    "+ Skip": "+ Auslassen",
+    "Which ports": "Welche Ports",
+    "Ports": "Ports",
+    "Separated by commas; spans like 8000-8010 work too.": "Mit Komma getrennt; Spannen wie 8000-8010 gehen auch.",
+    "At least one port is needed.": "Mindestens ein Port ist nötig.",
+    # scanner/targets.py (RangeError)
+    "{spec}: more than {n} addresses": "{spec}: mehr als {n} Adressen",
+    "{spec}: the end is before the start": "{spec}: das Ende liegt vor dem Anfang",
+    "{spec}: not an IPv4 address or range": "{spec}: keine IPv4-Adresse und kein Bereich",
+    "{part}: not a sensible port span": "{part}: keine sinnvolle Port-Spanne",
+    "not a port: {part}": "kein Port: {part}",
+    "At most 200 ports.": "Höchstens 200 Ports.",
+    "How often and how fast": "Wie oft und wie schnell",
+    "Big round": "Großer Rundgang",
+    "Quick check whether all are awake": "Kurz nachsehen, ob alle wach sind",
+    "every {n} min": "alle {n} Min.",
+    "every {n} s": "alle {n} s",
+    "off": "aus",
+    "Set in the configuration (SCOUTKEEP_SCAN_INTERVAL, SCOUTKEEP_STATUS_INTERVAL).": (
+        "Steht in der Konfiguration (SCOUTKEEP_SCAN_INTERVAL, SCOUTKEEP_STATUS_INTERVAL)."
+    ),
+    "At the same time": "Gleichzeitig",
+    "At most per second": "Höchstens pro Sekunde",
+    "Wait (s)": "Warten (s)",
+    "The last rounds": "Die letzten Rundgänge",
+    "When": "Wann",
+    "How": "Wie",
+    "Duration": "Dauer",
+    "Services": "Dienste",
+    "Result": "Ergebnis",
+    "as planned": "nach Plan",
+    "started by hand": "von Hand gestartet",
+    "by API": "per API",
+    "{n} new": "{n} neu",
+    "all good": "alles gut",
+    "stopped": "angehalten",
+    "failed: {error}": "Fehler: {error}",
+    "waiting": "wartet",
+    "No round yet.": "Noch kein Rundgang.",
+    # login
+    "Name or password is wrong.": "Name oder Passwort stimmt nicht.",
+    "Forgot the password? On the server: scoutkeep-admin set-password": (
+        "Passwort vergessen? Auf dem Server: scoutkeep-admin set-password"
+    ),
+    "Welcome": "Willkommen",
+    "Welcome to ScoutKeep!": "Willkommen bei ScoutKeep!",
+    "First set a password for the admin. The admin sets up scans and brings found services to the dashboard.": (
+        "Leg zuerst ein Passwort für den Admin fest. Der Admin richtet die Scans ein und holt gefundene "
+        "Dienste aufs Dashboard."
+    ),
+    "The two passwords differ.": "Die beiden Passwörter sind verschieden.",
+    "The password needs at least 8 characters.": "Das Passwort braucht mindestens 8 Zeichen.",
+    "Password again": "Passwort noch einmal",
+    "Set password": "Passwort festlegen",
 }
 
 

@@ -1,0 +1,80 @@
+{% from "_macros.html" import icon %}
+<div id="dashboard-body"{% if not editing %} hx-get="/part/dashboard" hx-trigger="sk-changed from:body" hx-swap="outerHTML"{% endif %}>
+{% if news and not editing %}
+<a class="banner" href="/discovered">
+  <span class="faces">
+    {% for n in news[:4] %}<span class="face" style="--c: {{ n.color }}">{{ n.initials }}</span>{% endfor %}
+  </span>
+  <span class="text"><strong>{{ t("Look, {n} new services!", n=news|length) if news|length > 1 else t("Look, a new service!") }}</strong>
+    {% set unknown = news|length - news_known|length %}
+    {% if news_known and unknown > 0 %}{{ t("{names} and {n} more.", names=news_known|join(", "), n=unknown) }}
+    {% elif news_known %}{{ news_known|join(", ") }}.
+    {% else %}{{ t("ScoutKeep does not know them yet.") }}{% endif %}
+  </span>
+  <span class="btn warm">{{ t("Bring them to the dashboard") }}</span>
+</a>
+{% endif %}
+
+{% if editing %}
+<div class="edit-bar">
+  <span>{{ t("Drag tiles to sort them or into another category. Drag a category by its handle.") }}</span>
+  <a class="btn white small" href="/tiles/new">{{ t("+ Add a tile yourself") }}</a>
+</div>
+{% endif %}
+
+{% if not data.categories %}
+<section class="empty">
+  <h2>{{ t("No services yet.") }}</h2>
+  {% if not has_ranges and user %}
+  <p>{{ t("Tell ScoutKeep where to look, then it finds the services by itself.") }}</p>
+  <p><a class="btn primary" href="/scans">{{ t("Set up scan ranges") }}</a></p>
+  {% elif user %}
+  <p>{{ t("Once the first scan has run, the services it finds show up under Newly discovered.") }}</p>
+  <p><a class="btn" href="/tiles/new">{{ t("+ Add a tile yourself") }}</a></p>
+  {% else %}
+  <p>{{ t("Once the first scan has run, the services it finds show up under Newly discovered.") }}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<div class="cats{% if editing %} editing{% endif %}" data-sortable-cats>
+{% for cat in data.categories %}
+<section class="cat" data-cat="{{ cat.id }}">
+  <div class="cat-head">
+    {% if editing %}
+    <button class="drag" type="button" data-cat-handle aria-label="{{ t('Move category') }}" title="{{ t('Move category') }}">⠿</button>
+    <form class="cat-rename" method="post" action="/categories/{{ cat.id }}">
+      <input type="text" name="name" value="{{ cat.name }}" aria-label="{{ t('Category name') }}" maxlength="64">
+      <button class="btn small white" type="submit">{{ t("Rename") }}</button>
+    </form>
+    {% else %}
+    <h2 style="margin: 0"><span class="cat-name" style="--c: {{ cat.color }}; --t: {{ cat.tint }}">{{ cat.name }}</span></h2>
+    {% endif %}
+  </div>
+  <div class="tiles" data-tiles="{{ cat.id }}">
+    {% for it in cat.tiles %}
+    {% if editing %}
+    <div class="tile{% if it.online is false %} off{% elif it.online is none %} unknown{% endif %}" data-tile="{{ it.id }}">
+      {{ icon(it.icon, it.initials, it.color, it.tint, dot=True) }}
+      <span class="name">{{ it.name }}</span>
+      <span class="tile-tools">
+        <a href="/tiles/{{ it.id }}/edit">{{ t("Edit") }}</a>
+        <form class="inline" method="post" action="/tiles/{{ it.id }}/delete">
+          <button class="link-btn" type="submit" style="font-size: 13px">{{ t("Remove") }}</button>
+        </form>
+      </span>
+    </div>
+    {% else %}
+    <a class="tile{% if it.online is false %} off{% elif it.online is none %} unknown{% endif %}" href="{{ it.url }}" target="_blank" rel="noopener" title="{{ it.title }}" data-tile="{{ it.id }}" data-name="{{ it.name }}" data-url="{{ it.url }}">
+      {{ icon(it.icon, it.initials, it.color, it.tint, dot=True) }}
+      <span class="name">{{ it.name }}</span>
+      <span class="state">{{ it.status }}</span>
+    </a>
+    {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+</div>
+</div>
+{% if oob %}{% include "_awake.html" %}{% endif %}

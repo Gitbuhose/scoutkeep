@@ -5,9 +5,49 @@
 ScoutKeep is a self-hosted dashboard that finds the services in your server network by itself,
 offers them as tiles and shows whether they are reachable. No more maintaining tiles by hand.
 
-> **Status:** early development. This version is the skeleton: web UI, worker process,
-> database and both ways of installing. The scanner follows next. The plan is in
-> [`docs/steckbrief.md`](docs/steckbrief.md) (German).
+> **Status:** first usable version (0.1). It scans, suggests, shows the dashboard and checks the
+> tiles. Not yet: the dark "control room" theme, the network map view, the ProxyKeep and Wiki.js
+> links. The plan is in [`docs/steckbrief.md`](docs/steckbrief.md) (German).
+
+## What it does
+
+- **Scan ranges:** CIDR, spans and single addresses, with exclusions and a port list
+  (default: the usual ports of the known services, 80, 81, 443, 1880, 2283, 3000, 3001, 5000, 5001,
+  7575, 8000, 8006, 8007, 8080, 8096, 8123, 8443, 9000, 9001, 9090, 9443, 32400).
+- **Discovery:** TCP connect (no root, no `NET_RAW`, works with hosts that block ping), then the
+  HTTP(S) start page: title, Server header, favicon. Self-signed certificates are accepted (only
+  reading). Redirects are followed on the same host only.
+- **Fingerprints** for about 30 known services (Proxmox, Home Assistant, AdGuard Home, Immich,
+  Jellyfin, Vaultwarden, Paperless-ngx, Wiki.js, Grafana, Portainer, ...), one YAML file each in
+  [`src/scoutkeep/fingerprints`](src/scoutkeep/fingerprints); own ones in
+  `/var/lib/scoutkeep/fingerprints`. Unknown services show up as "Web service on IP:port".
+  Probes (extra requests such as `/api/health`) only go to new (or "later") services that nothing
+  else recognised, one at a time per host (2 s apart, after four 10 s apart), and again only after
+  7 days or when the page changed.
+- **Suggestions instead of automatism:** new finds land under *Newly discovered*: accept (name,
+  category, address, icon), later, or never again. Tiles can be added by hand, too.
+- **Dashboard:** tiles by category, drag and drop, online status per tile, gone services turn grey
+  with "asleep for 3 days", Ctrl+K search, light and dark (follows the system), English and German.
+- **Scans:** "Look now" button, interval scan (default hourly), a quicker status check of the tiles
+  (default every minute), scan history, rate limit and parallelism, so an IDS/IPS stays quiet.
+- **Admin login** for settings and suggestions; the dashboard can be public (default) or not.
+
+## First steps
+
+1. Open the UI (port 8080) and set the admin password.
+2. Under *Scans*, add the server network (for example `192.0.2.0/24`) and the addresses to skip.
+3. Press *Look now*. Found services show up under *Newly discovered*.
+
+Forgot the password? `scoutkeep-admin set-password` (Docker:
+`docker compose exec web scoutkeep-admin set-password`, LXC:
+`runuser -u scoutkeep -- /opt/scoutkeep/.venv/bin/scoutkeep-admin set-password`).
+
+The scanner also runs on its own, without database or UI:
+
+```sh
+scoutkeep-scan 192.0.2.0/24 --exclude 192.0.2.1 --ports 80,443,8000-8100
+scoutkeep-scan 192.0.2.10-192.0.2.20 --json
+```
 
 ## How it is built
 
@@ -26,15 +66,23 @@ cd scoutkeep/deploy/docker
 docker compose up -d --build
 ```
 
-The UI is on port 8080. Data lives in the volume `scoutkeep-data`.
+The UI is on port 8080. Data lives in the volume `scoutkeep-data`. Own values go to
+`deploy/docker/.env` (template: [`env.example`](deploy/docker/env.example)): `SK_DATA=./data` keeps
+the data in the folder `deploy/docker/data` instead (for a backup that saves folders; create it first
+with `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` changes the port.
 
-The worker needs a route into the networks it scans. Three ways, see the comments in
-[`compose.yaml`](deploy/docker/compose.yaml):
+The worker needs a route into the networks it scans. Three ways:
 
-1. **Default bridge:** the container scans through the Docker host. Works if the host can reach the
-   networks; the services see the host's IP.
-2. **macvlan/ipvlan with a fixed IP:** the container gets its own address in the server network.
-3. **`network_mode: host`:** simplest, the worker uses the host's network directly.
+1. **Default bridge** (nothing to set): the container scans through the Docker host. Works if the
+   host can reach the networks; the services see the host's IP.
+2. **Own address in an existing Docker network** (macvlan/ipvlan): needed when the services to find
+   are containers with their own addresses on the same Docker host, because macvlan keeps the host
+   away from its own containers. In `.env`: `COMPOSE_FILE=compose.yaml:compose.lan.yaml`,
+   `SK_NETWORK=<network>`, `SK_WORKER_IP=<free address>`, see
+   [`compose.lan.yaml`](deploy/docker/compose.lan.yaml). Services published on the host's own
+   address are then out of reach; add them as tiles by hand.
+3. **`network_mode: host`** (in [`compose.yaml`](deploy/docker/compose.yaml)): simplest, the worker
+   uses the host's network directly.
 
 ## Install in an LXC container or VM (Debian/Ubuntu)
 
@@ -52,6 +100,32 @@ starts both. Run it as root; the services themselves do not run as root. To upda
 /opt/scoutkeep/deploy/lxc/update.sh
 ```
 
+## Settings
+
+Environment variables (Docker: `environment:` in `compose.yaml`, LXC: `/etc/scoutkeep/config.env`),
+all optional, see [`config.env.example`](deploy/config/config.env.example):
+
+| Variable | Default | |
+|---|---|---|
+| `SCOUTKEEP_DATA_DIR` | `/var/lib/scoutkeep` | database, icon cache, own fingerprints |
+| `SCOUTKEEP_DATABASE_URL` | SQLite in the data dir | `mysql+pymysql://user:password@host/scoutkeep` |
+| `SCOUTKEEP_WEB_PORT` | `8080` | |
+| `SCOUTKEEP_SCAN_INTERVAL` | `3600` | full scan, seconds (0 = only by hand) |
+| `SCOUTKEEP_STATUS_INTERVAL` | `60` | status check of the tiles, seconds |
+| `SCOUTKEEP_PUBLIC_DASHBOARD` | `true` | dashboard without login |
+| `SCOUTKEEP_TIMEZONE` | system | e.g. `Europe/Berlin` (the Docker image runs in UTC) |
+| `SCOUTKEEP_ICON_URL` | jsDelivr | where library icons come from; empty = none |
+
+Scan ranges, exclusions, ports, parallelism and rate limit are set in the UI under *Scans*.
+
+- MySQL/MariaDB: create the database with `CHARACTER SET utf8mb4`, page titles can hold any character.
+- Behind a reverse proxy: pass the `Host` header through or set `X-Forwarded-Host`; forms from
+  another origin are refused.
+
+Library icons come from [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons)
+(Apache-2.0). The web process fetches an icon the first time it is shown and keeps it in
+`/var/lib/scoutkeep/icons`; without internet access the tile shows the favicon or letters.
+
 ## Development
 
 ```sh
@@ -59,11 +133,14 @@ uv sync
 SCOUTKEEP_DATA_DIR=./data uv run scoutkeep-web      # http://localhost:8080
 SCOUTKEEP_DATA_DIR=./data uv run scoutkeep-worker
 uv run pytest && uv run ruff check . && uv run ruff format --check .
+# the same tests against MySQL/MariaDB (the database is emptied before every test):
+SCOUTKEEP_TEST_DATABASE_URL=mysql+pymysql://user:password@localhost/scoutkeep_test uv run pytest
 ```
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). htmx (BSD-0) is included under `src/scoutkeep/web/static/vendor`.
+GPL-3.0-or-later, see [LICENSE](LICENSE). Included under `src/scoutkeep/web/static/vendor`, each with
+its license file: htmx (BSD-0), SortableJS (MIT), the Nunito font (SIL Open Font License 1.1).
 
 ---
 
@@ -72,9 +149,41 @@ GPL-3.0-or-later, see [LICENSE](LICENSE). htmx (BSD-0) is included under `src/sc
 ScoutKeep ist ein selbst gehostetes Dashboard, das die Dienste im Server-Netz selbst findet, als
 Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr von Hand gepflegt werden.
 
-> **Stand:** frühe Entwicklung. Diese Version ist das Grundgerüst: Oberfläche, Worker-Prozess,
-> Datenbank und beide Installationswege. Als Nächstes kommt der Scanner. Der Plan steht im
-> [Steckbrief](docs/steckbrief.md).
+> **Stand:** erste brauchbare Version (0.1). Sie scannt, schlägt vor, zeigt das Dashboard und prüft
+> die Kacheln. Noch nicht dabei: das dunkle Leitstand-Design, die Netzkarte, die Anbindung an
+> ProxyKeep und Wiki.js. Der Plan steht im [Steckbrief](docs/steckbrief.md).
+
+### Was es kann
+
+- **Scanbereiche:** CIDR, Spannen und einzelne Adressen, mit Ausschlussliste und Port-Liste.
+- **Erkennung:** TCP-Connect (kein root, kein `NET_RAW`, klappt auch bei Hosts ohne Ping), danach
+  die Startseite per HTTP(S): Titel, Server-Header, Favicon. Selbstsignierte Zertifikate werden
+  akzeptiert (nur lesend).
+- **Fingerabdrücke** für rund 30 bekannte Dienste, je eine YAML-Datei in
+  [`src/scoutkeep/fingerprints`](src/scoutkeep/fingerprints); eigene in
+  `/var/lib/scoutkeep/fingerprints`. Unbekannte erscheinen als „Webdienst auf IP:Port“.
+  Sonden (zusätzliche Anfragen wie `/api/health`) gehen nur an neue (oder „später“) Dienste, die
+  sonst nichts erkannt hat, eine nach der anderen je Host (2 s Abstand, ab der fünften 10 s), und
+  erst nach 7 Tagen oder geänderter Seite erneut.
+- **Vorschläge statt Automatik:** Neues landet unter *Neu entdeckt*: übernehmen (Name, Kategorie,
+  Adresse, Icon), später oder nie wieder. Kacheln lassen sich auch von Hand anlegen.
+- **Dashboard:** Kacheln nach Kategorien, Drag & Drop, Online-Status je Kachel, verschwundene
+  Dienste grau mit „schläft seit 3 Tagen“, Suche mit Strg+K, hell und dunkel, Deutsch und Englisch.
+- **Scans:** Knopf „Jetzt nachsehen“, Intervall-Scan (stündlich), schneller Status-Check der
+  Kacheln (jede Minute), Verlauf, Rate-Limit und Parallelität.
+- **Admin-Login** für Einstellungen und Vorschläge; das Dashboard ist wahlweise ohne Login lesbar.
+
+### Erste Schritte
+
+1. Oberfläche öffnen (Port 8080) und das Admin-Passwort festlegen.
+2. Unter *Scans* das Server-Netz eintragen (z. B. `192.0.2.0/24`) und Adressen, die ausgelassen
+   werden sollen.
+3. *Jetzt nachsehen* drücken. Gefundene Dienste erscheinen unter *Neu entdeckt*.
+
+Passwort vergessen: `scoutkeep-admin set-password` (Docker:
+`docker compose exec web scoutkeep-admin set-password`). Der Scanner läuft auch allein auf der
+Kommandozeile: `scoutkeep-scan 192.0.2.0/24 --json`. Die Einstellungen stehen oben unter
+*Settings*.
 
 ### Mit Docker installieren (Hauptweg)
 
@@ -84,10 +193,18 @@ cd scoutkeep/deploy/docker
 docker compose up -d --build
 ```
 
-Die Oberfläche läuft auf Port 8080, die Daten liegen im Volume `scoutkeep-data`. Der Worker braucht
-eine Route in die Scanbereiche: Standard-Bridge (Scan über den Docker-Host), macvlan/ipvlan mit
-fester IP oder `network_mode: host`. Die Varianten stehen als Kommentar in
-[`compose.yaml`](deploy/docker/compose.yaml).
+Die Oberfläche läuft auf Port 8080, die Daten liegen im Volume `scoutkeep-data`. Eigene Werte kommen
+nach `deploy/docker/.env` (Vorlage [`env.example`](deploy/docker/env.example)): Mit `SK_DATA=./data`
+liegen die Daten stattdessen im Ordner `deploy/docker/data` (für ein Backup, das Ordner sichert;
+vorher `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` ändert den Port.
+
+Der Worker braucht eine Route in die Scanbereiche: Standard-Bridge (Scan über den Docker-Host),
+`network_mode: host` oder eine eigene Adresse in einem vorhandenen Docker-Netz (macvlan/ipvlan) über
+[`compose.lan.yaml`](deploy/docker/compose.lan.yaml). Letzteres braucht es, wenn die gesuchten Dienste
+Container mit eigenen Adressen auf demselben Docker-Host sind: macvlan lässt den Host nicht an seine
+eigenen Container. In `.env`: `COMPOSE_FILE=compose.yaml:compose.lan.yaml`, `SK_NETWORK=<Netz>`,
+`SK_WORKER_IP=<freie Adresse>`. Dienste auf der Adresse des Hosts selbst erreicht der Worker dann
+nicht; die als Kachel von Hand anlegen.
 
 ### Im LXC-Container oder in einer VM installieren (Debian/Ubuntu)
 

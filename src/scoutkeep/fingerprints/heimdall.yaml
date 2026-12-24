@@ -1,0 +1,7 @@
+id: heimdall
+name: Heimdall
+icon: heimdall
+category: Tools
+ports: [80, 443]
+match:
+  - title: "^Heimdall"

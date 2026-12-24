@@ -1,0 +1,8 @@
+id: unraid
+name: Unraid
+icon: unraid
+category: Storage
+ports: [80, 443]
+match:
+  - title: "Unraid"
+  - body: '(?:href|src)=["'']/webGui/|url\([''"]?/webGui/'

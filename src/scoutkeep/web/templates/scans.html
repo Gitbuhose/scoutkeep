@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Scans") }} · ScoutKeep{% endblock %}
+{% block content %}
+{% if error %}<p class="alert" role="alert" style="margin-top: 12px">{{ t(error) }}</p>{% endif %}
+{% include "_scan_status.html" %}
+
+<div class="grid3">
+  <section class="panel">
+    <h2>{{ t("Where ScoutKeep looks") }}</h2>
+    {% for r in scan.cfg.ranges %}
+    <div class="range">
+      <span><strong>{{ r.name }}</strong><br><small>{{ r.spec }}</small></span>
+      <form class="inline" method="post" action="/scans/ranges/{{ loop.index0 }}/delete"><button class="link-btn" type="submit">{{ t("Remove") }}</button></form>
+    </div>
+    {% else %}
+    <p class="muted" style="margin-top: 0">{{ t("No range yet.") }}</p>
+    {% endfor %}
+    {% if scan.cfg.ranges %}<p class="hint">{{ t("{n} addresses in all.", n=f.num(scan.addresses)) }}</p>{% endif %}
+    <form class="row-form" method="post" action="/scans/ranges">
+      <input type="text" name="name" placeholder="{{ t('Name, e.g. Server network') }}" aria-label="{{ t('Name of the range') }}" maxlength="64">
+      <input type="text" name="spec" placeholder="192.0.2.0/24" aria-label="{{ t('Range: CIDR or from-to') }}" required>
+      <button class="btn primary" type="submit">{{ t("+ Add range") }}</button>
+    </form>
+    <p class="hint" style="margin-top: 6px">{{ t("CIDR (192.0.2.0/24), span (192.0.2.10-192.0.2.99) or one address; at most 4096 addresses per range.") }}</p>
+
+    <h3>{{ t("Don't knock here") }}</h3>
+    <div>
+      {% for e in scan.cfg.exclusions %}
+      <span class="tag">{{ e.address }}{% if e.note %} {{ e.note }}{% endif %}
+        <form class="inline" method="post" action="/scans/exclusions/{{ loop.index0 }}/delete"><button type="submit" aria-label="{{ t('Remove') }} {{ e.address }}">×</button></form>
+      </span>
+      {% endfor %}
+    </div>
+    <form class="row-form" method="post" action="/scans/exclusions">
+      <input type="text" name="address" placeholder="192.0.2.1" aria-label="{{ t('Address or range to skip') }}" required>
+      <input type="text" name="note" placeholder="{{ t('Note, e.g. Gateway') }}" aria-label="{{ t('Note') }}" maxlength="64">
+      <button class="btn" type="submit">{{ t("+ Skip") }}</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>{{ t("Which ports") }}</h2>
+    <div>{% for p in scan.cfg.ports %}<span class="tag" style="padding-right: 12px">{{ p }}</span>{% endfor %}</div>
+    <form class="row-form" method="post" action="/scans/ports">
+      <input type="text" name="ports" value="{{ scan.cfg.ports|join(', ') }}" aria-label="{{ t('Ports') }}" required>
+      <button class="btn" type="submit">{{ t("Save") }}</button>
+    </form>
+    <p class="hint" style="margin-top: 6px">{{ t("Separated by commas; spans like 8000-8010 work too.") }}</p>
+
+    <h2 style="margin-top: 20px">{{ t("How often and how fast") }}</h2>
+    <dl class="facts-list">
+      <dt>{{ t("Big round") }}</dt><dd>{{ t("every {n} min", n=(scan.interval // 60)) if scan.interval > 0 else t("off") }}</dd>
+      <dt>{{ t("Quick check whether all are awake") }}</dt><dd>{{ t("every {n} s", n=scan.status_interval) }}</dd>
+    </dl>
+    <p class="hint" style="margin-top: 6px">{{ t("Set in the configuration (SCOUTKEEP_SCAN_INTERVAL, SCOUTKEEP_STATUS_INTERVAL).") }}</p>
+    <form method="post" action="/scans/speed">
+      <div class="speed">
+        <label>{{ t("At the same time") }}<input type="number" name="concurrency" min="1" max="256" value="{{ scan.cfg.concurrency }}"></label>
+        <label>{{ t("At most per second") }}<input type="number" name="rate" min="1" max="10000" value="{{ scan.cfg.rate }}"></label>
+        <label>{{ t("Wait (s)") }}<input type="number" name="timeout" min="0.2" max="10" step="0.1" value="{{ scan.cfg.timeout }}"></label>
+      </div>
+      <p class="row-form"><button class="btn" type="submit">{{ t("Save") }}</button></p>
+    </form>
+  </section>
+</div>
+
+<section class="history">
+  <h2>{{ t("The last rounds") }}</h2>
+  <div class="scroll">
+    <table class="t">
+      <thead><tr><th scope="col">{{ t("When") }}</th><th scope="col">{{ t("How") }}</th><th scope="col">{{ t("Duration") }}</th><th scope="col">{{ t("Services") }}</th><th scope="col">{{ t("New") }}</th><th scope="col">{{ t("Result") }}</th></tr></thead>
+      <tbody>
+        {% for r in scan.history %}
+        <tr>
+          <th scope="row">{{ f.when(r.started_at) }}</th>
+          <td>{{ {"schedule": t("as planned"), "manual": t("started by hand"), "api": t("by API")}.get(r.trigger, r.trigger) }}</td>
+          <td>{{ f.seconds(r.started_at, r.finished_at) if r.finished_at else "–" }}</td>
+          <td>{{ r.found if r.status == "done" else "–" }}</td>
+          <td>{% if r.new %}<span class="new-chip">{{ t("{n} new", n=r.new) }}</span>{% else %}–{% endif %}</td>
+          <td>
+            {% if r.status == "done" %}<span class="good">{{ t("all good") }}</span>
+            {% elif r.status == "cancelled" %}<span class="muted">{{ t("stopped") }}</span>
+            {% elif r.status == "failed" %}<span class="badtext" title="{{ r.error or '' }}">{{ t("failed: {error}", error=r.error or "?") }}</span>
+            {% elif r.status == "queued" %}<span class="muted">{{ t("waiting") }}</span>
+            {% else %}<span class="muted">{{ t("running") }}</span>{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">{{ t("No round yet.") }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

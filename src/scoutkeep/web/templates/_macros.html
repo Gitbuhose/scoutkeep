@@ -1,0 +1,8 @@
+{# Icon square: library icon or favicon over the category tint, else initials on the colour.
+   If the picture does not load, the initials show instead. #}
+{% macro icon(src, letters, col, tint, dot=None) -%}
+<span class="ico{% if src %} img{% endif %}" style="--c: {{ col }}; --t: {{ tint }}" aria-hidden="true">
+  {%- if src %}<img src="{{ src }}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('img'); this.replaceWith(document.createTextNode(this.dataset.letters))" data-letters="{{ letters }}">{% else %}{{ letters }}{% endif -%}
+  {%- if dot %}<span class="dot"></span>{% endif -%}
+</span>
+{%- endmacro %}
