@@ -22,6 +22,7 @@ x-scoutkeep: &scoutkeep
     # Times in the UI; the image itself runs in UTC.
     # SCOUTKEEP_TIMEZONE: Europe/Berlin
     # SCOUTKEEP_PUBLIC_DASHBOARD: "false"
+    # SCOUTKEEP_THEME: leitstand   # default look: warm or leitstand (dark control room)
     # SCOUTKEEP_SCAN_INTERVAL: 3600
     # SCOUTKEEP_DATABASE_URL: mysql+pymysql://scoutkeep:CHANGE-ME@db.example.com/scoutkeep
 

@@ -2,11 +2,17 @@
 {% from "_macros.html" import icon %}
 {% block head %}{% if editing %}<script src="/static/vendor/sortable-1.15.7.min.js" defer></script>{% endif %}{% endblock %}
 {% block header_extra %}
+{% if theme == "leitstand" %}
+<button class="pill" type="button" data-open-finder aria-label="{{ t('Find and open a service') }}">{{ t("Search") }} <span class="kbd">{{ t("Ctrl K") }}</span></button>
+{% endif %}
 {% if user %}
 <a class="pill" href="{{ '/' if editing else '/?edit=1' }}"{% if editing %} aria-current="page"{% endif %}>{{ t("Done") if editing else t("Edit") }}</a>
 {% endif %}
 {% endblock %}
 {% block content %}
+{% if theme == "leitstand" %}
+<h1 class="visually-hidden">{{ t("Dashboard") }}</h1>
+{% else %}
 <section class="hello">
   <p>{{ f.date_line() }}{% include "_awake.html" %}</p>
   <h1>{{ f.greeting() }} {{ t("Where to?") }}</h1>
@@ -16,6 +22,7 @@
     <span class="kbd">{{ t("Ctrl K") }}</span>
   </button>
 </section>
+{% endif %}
 
 {% include "_dashboard_body.html" %}
 

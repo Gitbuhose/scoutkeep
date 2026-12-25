@@ -1,20 +1,26 @@
 <!doctype html>
-<html lang="{{ lang }}">
+<html lang="{{ lang }}" data-theme="{{ theme }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="{{ 'dark' if theme == 'leitstand' else 'light dark' }}">
 <title>{% block title %}ScoutKeep{% endblock %}</title>
-<link rel="icon" href="/static/logo.svg?v={{ assets }}" type="image/svg+xml">
-<link rel="preload" href="/static/vendor/nunito-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+{% set logo = "logo-leitstand.svg" if theme == "leitstand" else "logo.svg" %}
+<link rel="icon" href="/static/{{ logo }}?v={{ assets }}" type="image/svg+xml">
+{% for font in (["space-grotesk", "jetbrains-mono"] if theme == "leitstand" else ["nunito"]) %}
+<link rel="preload" href="/static/vendor/{{ font }}-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+{% endfor %}
 <link rel="stylesheet" href="/static/scoutkeep.css?v={{ assets }}">
+{% if theme == "leitstand" %}
+<link rel="stylesheet" href="/static/leitstand.css?v={{ assets }}">
+{% endif %}
 <script src="/static/vendor/htmx-2.0.4.min.js" defer></script>
 {% block head %}{% endblock %}
 <script src="/static/scoutkeep.js?v={{ assets }}" defer></script>
 </head>
 <body data-state="{{ state }}">
 <header class="top">
-  <a class="brand" href="/"><img src="/static/logo.svg?v={{ assets }}" alt="" width="34" height="34"> ScoutKeep</a>
+  <a class="brand" href="/"><img src="/static/{{ logo }}?v={{ assets }}" alt="" width="34" height="34"> ScoutKeep</a>
   <nav aria-label="{{ t('Main') }}" style="display: contents">
     <a class="pill" href="/"{% if path == "/" %} aria-current="page"{% endif %}>{{ t("Dashboard") }}</a>
     {% if user %}

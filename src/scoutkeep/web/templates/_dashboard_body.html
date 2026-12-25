@@ -1,6 +1,12 @@
 {% from "_macros.html" import icon %}
-<div id="dashboard-body"{% if not editing %} hx-get="/part/dashboard" hx-trigger="sk-changed from:body" hx-swap="outerHTML"{% endif %}>
-{% if news and not editing %}
+<div id="dashboard-body"{% if not editing %} hx-get="/part/dashboard?theme={{ theme }}" hx-trigger="sk-changed from:body" hx-swap="outerHTML"{% endif %}>
+{% set leitstand = theme == "leitstand" and not editing %}
+{% if leitstand %}
+<div class="deck">
+{% include "_radar.html" %}
+<div class="log">
+{% include "_contacts.html" %}
+{% elif news and not editing %}
 <a class="banner" href="/discovered">
   <span class="faces">
     {% for n in news[:4] %}<span class="face" style="--c: {{ n.color }}">{{ n.initials }}</span>{% endfor %}
@@ -60,6 +66,7 @@
     </form>
     {% else %}
     <h2 style="margin: 0"><span class="cat-name" style="--c: {{ cat.color }}; --t: {{ cat.tint }}">{{ cat.name }}</span></h2>
+    {% if leitstand %}<span class="cat-count">{{ t("{n} services", n=cat.tiles|length) if cat.tiles|length != 1 else t("1 service") }}</span>{% endif %}
     {% endif %}
   </div>
   <div class="tiles" data-tiles="{{ cat.id }}">
@@ -76,10 +83,11 @@
       </span>
     </div>
     {% else %}
-    <a class="tile{% if it.online is false %} off{% elif it.online is none %} unknown{% endif %}" href="{{ it.url }}" target="_blank" rel="noopener" title="{{ it.title }}" data-tile="{{ it.id }}" data-name="{{ it.name }}" data-url="{{ it.search }}">
+    <a id="tile-{{ it.id }}" class="tile{% if it.online is false %} off{% elif it.online is none %} unknown{% endif %}" href="{{ it.url }}" target="_blank" rel="noopener" title="{{ it.title }}" data-tile="{{ it.id }}" data-name="{{ it.name }}" data-url="{{ it.search }}">
       {{ icon(it.icon, it.initials, it.color, it.tint, dot=True) }}
       <span class="name">{{ it.name }}</span>
-      <span class="state">{{ it.status }}</span>
+      {% if leitstand %}<span class="addr">{{ it.address }}</span>{% endif %}
+      <span class="state">{{ it.reading if leitstand else it.status }}</span>
     </a>
     {% endif %}
     {% endfor %}
@@ -87,5 +95,9 @@
 </section>
 {% endfor %}
 </div>
+{% if leitstand %}
 </div>
-{% if oob %}{% include "_awake.html" %}{% endif %}
+</div>
+{% endif %}
+</div>
+{% if oob and not leitstand %}{% include "_awake.html" %}{% endif %}

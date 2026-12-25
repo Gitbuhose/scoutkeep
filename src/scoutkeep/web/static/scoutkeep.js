@@ -21,7 +21,7 @@
     }
     function open() {
       if (es) return;
-      es = new EventSource("/events?scope=" + scope);
+      es = new EventSource("/events?scope=" + scope + "&theme=" + document.documentElement.dataset.theme);
       es.addEventListener("changed", function (ev) {
         if (last === null) last = ev.data;
         if (ev.data === last) return;
@@ -269,6 +269,24 @@
     });
   }
 
+  // Theme Leitstand: the clock above the radar. A refresh (every status check, as the response times
+  // change) replaces the radar; its animations then go on where the old ones were.
+  function setupRadar() {
+    function inStep() {
+      var scope = document.querySelector(".scope");
+      if (scope && scope.getAnimations) scope.getAnimations({ subtree: true }).forEach(function (a) { a.startTime = 0; });
+    }
+    function tick() {
+      var el = document.querySelector("[data-clock]"); // looked up each time, a refresh replaces it
+      if (el) el.textContent = new Date().toLocaleTimeString(document.documentElement.lang, { hour12: false });
+    }
+    if (document.documentElement.dataset.theme !== "leitstand") return;
+    tick();
+    inStep();
+    setInterval(tick, 1000);
+    document.body.addEventListener("htmx:afterSwap", function () { tick(); inStep(); });
+  }
+
   function setupToast() {
     var t = document.querySelector("[data-autohide]");
     if (!t) return;
@@ -287,6 +305,7 @@
     setupTileForm();
     setupSortable();
     setupCards();
+    setupRadar();
     setupToast();
   });
 })();

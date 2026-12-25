@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import unquote
 
 import pytest
@@ -12,7 +12,7 @@ from sqlalchemy import select
 from scoutkeep import auth, db, discovery, worker
 from scoutkeep.models import Category, ScanRun, Service, Tile
 from scoutkeep.settings import ScanRange, load_scan, save_scan
-from scoutkeep.web.app import HERE, create_app, state_token
+from scoutkeep.web.app import ASSET_FILES, HERE, create_app, state_token
 
 PASSWORD = "secret-password"
 
@@ -624,7 +624,131 @@ def test_own_static_files_get_a_new_address_when_they_change(admin):
     """?v= must follow the content: with only the version in it, browsers kept the old CSS after an
     update within the same version."""
     page = admin.get("/scans").text
-    data = b"".join((HERE / "static" / n).read_bytes() for n in ("scoutkeep.css", "scoutkeep.js", "logo.svg"))
+    assert sorted(ASSET_FILES) == sorted(p.name for p in (HERE / "static").iterdir() if p.is_file())
+    data = b"".join((HERE / "static" / n).read_bytes() for n in ASSET_FILES)
     v = hashlib.sha256(data).hexdigest()[:12]
     for name in ("scoutkeep.css", "scoutkeep.js", "logo.svg"):
         assert f"/static/{name}?v={v}" in page
+    page = admin.get("/scans?theme=leitstand").text
+    for name in ("scoutkeep.css", "leitstand.css", "scoutkeep.js", "logo-leitstand.svg"):
+        assert f"/static/{name}?v={v}" in page
+
+
+# --- theme Leitstand --------------------------------------------------------------------------------
+
+
+def set_theme(monkeypatch, value: str) -> None:
+    from scoutkeep.config import get_settings
+
+    monkeypatch.setenv("SCOUTKEEP_THEME", value)
+    get_settings.cache_clear()
+
+
+def test_theme_is_chosen_per_browser(admin):
+    page = admin.get("/scans").text
+    assert 'data-theme="warm"' in page and "leitstand.css" not in page
+    assert 'href="/scans?theme=leitstand#appearance"' in page
+    r = admin.get("/scans?theme=leitstand")
+    assert r.cookies.get("theme") == "leitstand"
+    for path in ("/", "/scans", "/discovered", "/tiles/new"):  # remembered, on every page
+        page = admin.get(path).text
+        assert 'data-theme="leitstand"' in page and "/static/leitstand.css" in page, path
+    with client() as other:
+        assert 'data-theme="warm"' in other.get("/").text
+    admin.get("/?theme=nonsense")
+    assert 'data-theme="leitstand"' in admin.get("/").text
+    assert 'data-theme="warm"' in admin.get("/?theme=warm").text
+    assert 'data-theme="warm"' in admin.get("/").text
+
+
+def test_default_theme_comes_from_the_configuration(monkeypatch):
+    with client() as c:
+        for value, theme in ((" Leitstand ", "leitstand"), ("", "warm")):
+            set_theme(monkeypatch, value)
+            assert f'data-theme="{theme}"' in c.get("/").text, value
+        set_theme(monkeypatch, "leitstand")
+        assert 'data-theme="warm"' in c.get("/?theme=warm").text  # the browser's choice wins
+        assert 'data-theme="warm"' in c.get("/").text
+
+
+def test_a_refresh_keeps_the_theme_of_its_page(admin):
+    """Two tabs, the other one switched the theme: the part still fits the page around it and does not
+    switch back."""
+    assert 'hx-get="/part/dashboard?theme=warm"' in admin.get("/").text
+    admin.get("/?theme=leitstand")
+    r = admin.get("/part/dashboard?theme=warm")
+    assert 'class="scope' not in r.text and 'id="awake"' in r.text
+    assert "theme" not in r.cookies
+    assert 'data-theme="leitstand"' in admin.get("/").text
+
+
+def test_radar_dashboard(admin):
+    admin.post("/scans/ranges", data={"name": "Server network", "spec": "192.0.2.0/24"})
+    ids = [add_service(port=3000 + i, title=f"App {i}") for i in range(6)]
+    add_service(port=4000, state="ignored")
+    for name in ("Fast", "Gone", "Fresh"):
+        admin.post(
+            "/tiles", data={"name": name, "category": "Tools", "url": f"http://{name.lower()}.example.com/"}
+        )
+    with db.session() as s, s.begin():
+        fast, gone, _fresh = s.scalars(select(Tile).order_by(Tile.id))
+        fast.online, fast.latency_ms = True, 4.6
+        gone.online, gone.last_seen = False, discovery.utcnow() - timedelta(days=3)
+    page = admin.get("/?theme=leitstand").text
+    assert "Sector 192.0.2.0/24" in page and "Scan the sector now" in page
+    assert '<span class="state">5 ms</span>' in page
+    assert '<span class="state">lost for 3 days</span>' in page
+    assert '<span class="state">not checked yet</span>' in page
+    scope = page[page.index('<div class="scope') : page.index('<p class="legend"')]
+    assert re.findall(r'class="blip([^"]*)"', scope) == ["", " lost", " unknown"] + [" new"] * 6
+    assert page.count('action="/discovered/') == 5 and "1 more" in page  # five of six contacts
+    r = admin.post(f"/discovered/{ids[0]}/state", data={"state": "ignored"})
+    assert r.status_code == 303 and "toast=ignored" in r.headers["location"]
+    assert "radar-col" not in admin.get("/?edit=1").text  # sorting needs the room
+    assert "awake" in admin.get("/?theme=warm").text
+
+
+def test_radar_tells_visitors_nothing_of_the_admin(admin):
+    admin.post("/scans/ranges", data={"name": "Server network", "spec": "192.0.2.0/24"})
+    add_service(title="Secret app")
+    assert "192.0.2.10:3000" in admin.get("/?theme=leitstand").text
+    with client() as visitor:
+        page = visitor.get("/?theme=leitstand").text
+    assert 'class="scope' in page
+    for private in ("192.0.2.", "Secret app", "/scans", "New contacts", "new contact"):
+        assert private not in page, private
+
+
+def test_radar_says_when_nothing_scans(admin):
+    assert "scanner off" in admin.get("/?theme=leitstand").text
+    worker.beat(discovery.utcnow())
+    page = admin.get("/").text
+    assert "scanner off" not in page and ">live<" in page
+    with db.session() as s, s.begin():
+        discovery.request_scan(s).status = "running"
+    page = admin.get("/").text
+    assert ">scanning<" in page and 'class="scope fast"' in page
+
+
+def test_response_times_refresh_only_the_dashboard_that_shows_them(admin):
+    def tokens():
+        with TestClient(create_app(events_limit=1)) as c:
+            return [
+                c.get(f"/events?scope={scope}&theme={theme}").text
+                for scope, theme in (
+                    ("dashboard", "leitstand"),
+                    ("dashboard", "warm"),
+                    ("scans", "leitstand"),
+                )
+            ]
+
+    admin.post("/tiles", data={"name": "App", "category": "Tools", "url": "http://app.example.com/"})
+    before = tokens()
+    # the page starts from the token its own stream sends, otherwise it reloads itself at once
+    for i, theme in enumerate(("leitstand", "warm")):
+        state = re.search(r'data-state="(\w+)"', admin.get(f"/?theme={theme}").text).group(1)
+        assert f'"{state}"' in before[i]
+    with db.session() as s, s.begin():
+        s.scalars(select(Tile)).one().latency_ms = 7.0
+    after = tokens()
+    assert [a != b for a, b in zip(before, after, strict=True)] == [True, False, False]

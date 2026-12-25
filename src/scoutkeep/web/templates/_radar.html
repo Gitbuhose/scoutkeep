@@ -1,0 +1,40 @@
+{# Theme Leitstand: the radar beside the tiles. The dots are decoration (their place means nothing),
+   everything they say is also in the list and the figures. #}
+{% set running = scan.active is not none %}
+{% set down = not scan.worker.running %}
+<section class="radar-col" aria-label="{{ t('Radar') }}">
+  <div class="scope-box">
+    <div class="scope-head">
+      <span>{% if user and scan.cfg.ranges %}{{ t("Sector {spec}", spec=scan.cfg.ranges[0].spec) if scan.cfg.ranges|length == 1 else t("{n} sectors", n=scan.cfg.ranges|length) }}{% else %}{{ t("Radar") }}{% endif %}</span>
+      <span class="clock" data-clock aria-hidden="true"></span>
+      <span class="live{% if down %} down{% endif %}">{{ t("scanner off") if down else (t("scanning") if running else t("live")) }}</span>
+    </div>
+    <div class="scope{% if down %} down{% elif running %} fast{% endif %}" aria-hidden="true">
+      <span class="sweep"></span>
+      {% for cat in data.categories %}{% for it in cat.tiles %}
+      <span class="blip{% if it.online is false %} lost{% elif it.online is none %} unknown{% endif %}" style="{{ it.blip }}" title="{{ it.name }}"></span>
+      {% endfor %}{% endfor %}
+      {% for n in news %}
+      <span class="blip new" style="{{ blip(n.id, rim=True) }}" title="{{ n.name }}"></span>
+      {% endfor %}
+    </div>
+    <p class="legend" aria-hidden="true">
+      <span><i class="blip"></i>{{ t("active") }}</span>
+      {% if user %}<span><i class="blip new"></i>{{ t("new contact") }}</span>{% endif %}
+      <span><i class="blip lost"></i>{{ t("lost") }}</span>
+    </p>
+  </div>
+  <dl class="readings">
+    <div><dt>{{ t("Active") }}</dt><dd class="big">{{ data.online }}<small>/{{ data.total }}</small></dd></div>
+    {% if user %}<div><dt>{{ t("New contacts") }}</dt><dd class="big{% if news %} amber{% endif %}">{{ news|length }}</dd></div>{% endif %}
+    <div><dt>{{ t("Last sweep") }}</dt><dd>{% if scan.last %}{{ f.when(scan.last.started_at) }} · {{ f.seconds(scan.last.started_at, scan.last.finished_at) }}{% else %}–{% endif %}</dd></div>
+    <div><dt>{{ t("Next sweep") }}</dt><dd>{{ f.time(scan.next) if scan.next and not down else "–" }}</dd></div>
+  </dl>
+  {% if user %}
+  {% if running %}
+  <a class="btn sweep-btn" href="/scans">{{ t("The scan is running") }}</a>
+  {% elif scan.cfg.ranges %}
+  <form method="post" action="/scans/start"><button class="btn primary sweep-btn" type="submit">{{ t("Scan the sector now") if scan.cfg.ranges|length == 1 else t("Scan the sectors now") }}</button></form>
+  {% endif %}
+  {% endif %}
+</section>

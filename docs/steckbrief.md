@@ -54,6 +54,7 @@ ScoutKeep ist ein selbst gehostetes Dashboard, das die Dienste im Server-Netz se
 - Online-Status pro Kachel; verschwundene Dienste werden grau mit „zuletzt gesehen“
 - Schnellsuche mit **Strg+K** über alle Kacheln
 - Hell- und Dunkelmodus
+- Zwei Designs, je Browser umschaltbar: „Warm“ (Standard) und „Leitstand“ (dunkel, mit Radar)
 
 ### 5. Scan-Steuerung
 - Button „Jetzt scannen“

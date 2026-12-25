@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,6 +35,8 @@ class Settings(BaseSettings):
 
     # Dashboard readable without login (ScoutKeep runs internally). Everything else needs the admin.
     public_dashboard: bool = True
+    # Look of the UI for browsers that have not chosen one under Scans > Appearance.
+    theme: Literal["warm", "leitstand"] = "warm"
     # Time zone for times in the UI, e.g. Europe/Berlin. Empty: the system's (in Docker: UTC).
     timezone: str = ""
     # Where library icons come from: the homarr-labs/dashboard-icons collection, <icon_url>/svg/<slug>.svg
@@ -47,6 +50,11 @@ class Settings(BaseSettings):
     @classmethod
     def _upper(cls, v: str) -> str:
         return v.strip().upper()
+
+    @field_validator("theme", mode="before")
+    @classmethod
+    def _theme(cls, v: object) -> object:
+        return (v.strip().lower() or "warm") if isinstance(v, str) else v
 
     @property
     def db_url(self) -> str:
