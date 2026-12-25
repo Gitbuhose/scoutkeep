@@ -87,6 +87,13 @@ The worker needs a route into the networks it scans. Three ways:
 3. **`network_mode: host`** (in [`compose.yaml`](deploy/docker/compose.yaml)): simplest, the worker
    uses the host's network directly.
 
+Variant of 2 with **one address for everything** (for example the address of the dashboard ScoutKeep
+replaces): UI and worker run in one container (`scoutkeep-both`, still two processes), the UI on port
+80 of that address. In `.env`: `COMPOSE_FILE=compose.yaml:compose.one-address.yaml`,
+`SK_NETWORK=<network>`, `SK_IP=<address>`, see
+[`compose.one-address.yaml`](deploy/docker/compose.one-address.yaml). Switch with
+`docker compose down && docker compose up -d`.
+
 ## Install in an LXC container or VM (Debian/Ubuntu)
 
 ```sh
@@ -211,6 +218,12 @@ Container mit eigenen Adressen auf demselben Docker-Host sind: macvlan lässt de
 eigenen Container. In `.env`: `COMPOSE_FILE=compose.yaml:compose.lan.yaml`, `SK_NETWORK=<Netz>`,
 `SK_WORKER_IP=<freie Adresse>`. Dienste auf der Adresse des Hosts selbst erreicht der Worker dann
 nicht; die als Kachel von Hand anlegen.
+
+Sollen Oberfläche und Worker zusammen **eine** Adresse bekommen (etwa die des Dashboards, das
+ScoutKeep ersetzt), laufen beide in einem Container (`scoutkeep-both`, weiterhin zwei Prozesse), die
+Oberfläche auf Port 80: `COMPOSE_FILE=compose.yaml:compose.one-address.yaml`, `SK_NETWORK=<Netz>`,
+`SK_IP=<Adresse>`, siehe [`compose.one-address.yaml`](deploy/docker/compose.one-address.yaml).
+Umstellen mit `docker compose down && docker compose up -d`.
 
 ### Im LXC-Container oder in einer VM installieren (Debian/Ubuntu)
 

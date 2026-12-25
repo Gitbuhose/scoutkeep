@@ -27,6 +27,7 @@ scoutkeep-worker = "scoutkeep.worker:main"
 scoutkeep-migrate = "scoutkeep.db:migrate_main"
 scoutkeep-scan = "scoutkeep.scanner.cli:main"
 scoutkeep-admin = "scoutkeep.auth:admin_main"
+scoutkeep-both = "scoutkeep.both:main"
 
 [dependency-groups]
 dev = ["pytest>=8.3", "ruff>=0.8", "trustme>=1.2"]

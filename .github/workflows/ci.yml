@@ -66,3 +66,58 @@ jobs:
           sudo test -f data/scoutkeep.db
       - if: always()
         run: docker compose logs --tail 50; docker compose down; docker rm -f svc
+
+  one-address:
+    # compose.one-address.yaml: web UI and worker in one container on one macvlan address, UI on port 80.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/docker
+    steps:
+      - uses: actions/checkout@v4
+      - name: UI, scan, restarts
+        run: |
+          parent=$(ip route show default | awk '{print $5; exit}')
+          docker network create -d macvlan -o parent="$parent" --subnet 198.51.100.0/24 --gateway 198.51.100.1 sk-lan
+          docker pull -q python:3.13-slim
+          docker run -d --name svc --network sk-lan --ip 198.51.100.20 python:3.13-slim python -m http.server 8000
+          # what another device in the network sees (the host itself does not reach a macvlan container)
+          health() {
+            docker run --rm --network sk-lan python:3.13-slim python -c "import json, time, urllib.request
+          for _ in range(60):
+              try:
+                  h = json.load(urllib.request.urlopen('http://198.51.100.63/healthz', timeout=3))
+                  if h['worker_running']:
+                      print('UI on port 80:', h); break
+              except OSError:
+                  pass
+              time.sleep(1)
+          else:
+              raise SystemExit('UI on port 80 or worker not up')"
+          }
+          scan() {
+            docker compose exec -T web scoutkeep-scan 198.51.100.20 --ports 8000 --json | tee /tmp/scan.json
+            grep -q '198.51.100.20:8000' /tmp/scan.json
+          }
+          printf 'COMPOSE_FILE=compose.yaml:compose.one-address.yaml\nSK_NETWORK=sk-lan\nSK_IP=198.51.100.63\nSK_DATA=./data\n' > .env
+          mkdir data && sudo chown 10001:10001 data
+          docker compose up -d --build --wait
+          test "$(docker compose ps --services)" = web   # the worker service is not started
+          health && scan
+          echo "== restart of the container"
+          docker compose restart web && health && scan
+          echo "== the worker process dies: the container ends and its restart policy brings both back"
+          docker compose exec -T web python -c "import os, signal
+          for p in filter(str.isdigit, os.listdir('/proc')):
+              if open(f'/proc/{p}/cmdline', 'rb').read().endswith(b'-m\0scoutkeep.worker\0'):
+                  os.kill(int(p), signal.SIGKILL)"
+          for i in $(seq 30); do
+            n=$(docker inspect scoutkeep-web-1 --format '{{.RestartCount}}'); [ "$n" -ge 1 ] && break; sleep 1
+          done
+          echo "restarts: $n"; [ "$n" -ge 1 ]
+          health
+          echo "== stop"
+          start=$(date +%s); docker compose stop; echo "stopped in $(( $(date +%s) - start )) s"
+          docker inspect scoutkeep-web-1 --format 'exit code: {{.State.ExitCode}}'
+      - if: always()
+        run: docker compose logs --tail 40; docker compose down; docker rm -f svc
