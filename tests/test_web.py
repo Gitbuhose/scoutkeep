@@ -730,7 +730,7 @@ def test_radar_tells_visitors_nothing_of_the_admin(admin):
     worker.beat(discovery.utcnow())
     with db.session() as s, s.begin():
         now = discovery.utcnow()
-        s.add(ScanRun(kind="full", status="done", started_at=now, finished_at=now + timedelta(seconds=43.2)))
+        s.add(ScanRun(kind="full", status="done", started_at=now, finished_at=now + timedelta(seconds=43)))
     page = admin.get("/?theme=leitstand").text
     private = (
         "192.0.2.10:3000",
@@ -738,7 +738,7 @@ def test_radar_tells_visitors_nothing_of_the_admin(admin):
         "New contacts",
         "new contact",
         "Last sweep",
-        "43.2 s",
+        "43.0 s",
         "Next sweep",
     )
     assert [p for p in private if p not in page] == []

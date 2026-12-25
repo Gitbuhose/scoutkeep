@@ -32,6 +32,10 @@
         }
         refresh(ev.data);
       });
+      // refused (not just interrupted): the session has ended; the refresh then leads to the login page
+      es.addEventListener("error", function () {
+        if (es && es.readyState === EventSource.CLOSED) refresh(last);
+      });
     }
     document.addEventListener("close", function (ev) {
       if (pending !== null && ev.target.tagName === "DIALOG") refresh(pending);
