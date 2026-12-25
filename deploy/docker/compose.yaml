@@ -19,10 +19,10 @@ x-scoutkeep: &scoutkeep
     - ${SK_DATA:-scoutkeep-data}:/var/lib/scoutkeep
   environment:
     SCOUTKEEP_LOG_LEVEL: INFO
-    # Times in the UI; the image itself runs in UTC.
-    # SCOUTKEEP_TIMEZONE: Europe/Berlin
+    # From .env. Times in the UI are UTC without a time zone, because the image itself runs in UTC.
+    SCOUTKEEP_TIMEZONE: ${SK_TIMEZONE:-}
+    SCOUTKEEP_THEME: ${SK_THEME:-warm}
     # SCOUTKEEP_PUBLIC_DASHBOARD: "false"
-    # SCOUTKEEP_THEME: leitstand   # default look: warm or leitstand (dark control room)
     # SCOUTKEEP_SCAN_INTERVAL: 3600
     # SCOUTKEEP_DATABASE_URL: mysql+pymysql://scoutkeep:CHANGE-ME@db.example.com/scoutkeep
 

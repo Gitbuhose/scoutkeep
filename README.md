@@ -76,7 +76,8 @@ docker compose up -d --build
 The UI is on port 8080. Data lives in the volume `scoutkeep-data`. Own values go to
 `deploy/docker/.env` (template: [`env.example`](deploy/docker/env.example)): `SK_DATA=./data` keeps
 the data in the folder `deploy/docker/data` instead (for a backup that saves folders; create it first
-with `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` changes the port.
+with `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` changes the port, `SK_TIMEZONE` the
+time zone of the UI and `SK_THEME` its default look.
 
 The worker needs a route into the networks it scans. Three ways:
 
@@ -219,7 +220,8 @@ docker compose up -d --build
 Die Oberfläche läuft auf Port 8080, die Daten liegen im Volume `scoutkeep-data`. Eigene Werte kommen
 nach `deploy/docker/.env` (Vorlage [`env.example`](deploy/docker/env.example)): Mit `SK_DATA=./data`
 liegen die Daten stattdessen im Ordner `deploy/docker/data` (für ein Backup, das Ordner sichert;
-vorher `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` ändert den Port.
+vorher `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` ändert den Port,
+`SK_TIMEZONE` die Zeitzone der Oberfläche und `SK_THEME` ihr Standard-Design.
 
 Der Worker braucht eine Route in die Scanbereiche: Standard-Bridge (Scan über den Docker-Host),
 `network_mode: host` oder eine eigene Adresse in einem vorhandenen Docker-Netz (macvlan/ipvlan) über
