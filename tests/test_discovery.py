@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from scoutkeep import db, discovery, worker
 from scoutkeep.models import Category, ScanRun, Service, Tile, utcnow
 from scoutkeep.scanner.core import Finding, HttpInfo, ScanResult
-from scoutkeep.settings import Exclusion, ScanRange, ScanSettings, load_scan, save_scan
+from scoutkeep.settings import Exclusion, ScanRange, ScanSettings, load_scan, load_scanned, save_scan
 
 
 @pytest.fixture(autouse=True)
@@ -284,6 +284,23 @@ def test_no_range_or_a_cancelled_scan_removes_nothing(ranges):
     stop.set()
     assert discovery.run_full(run_id, stop).status == ("cancelled" if ranges else "failed")
     assert states() == {"192.0.2.10:80": "new"}
+
+
+def test_a_finished_scan_remembers_its_ranges(free_port):
+    """The network map tells "nothing found" from "not scanned yet" with it."""
+    configure(ranges=[ScanRange("one", "127.0.0.1")], ports=[free_port])
+    with db.session() as s, s.begin():
+        assert load_scanned(s) is None
+        run_id = discovery.request_scan(s).id
+    assert discovery.run_full(run_id).status == "done"
+    configure(ranges=[ScanRange("more", "127.0.0.1-9")], ports=list(range(40000, 40300)), rate=50)
+    stop = threading.Event()
+    stop.set()
+    with db.session() as s, s.begin():
+        run_id = discovery.request_scan(s).id
+    assert discovery.run_full(run_id, stop).status == "cancelled"
+    with db.session() as s:
+        assert [r.spec for r in load_scanned(s).ranges] == ["127.0.0.1"]
 
 
 def test_recover_marks_left_over_runs_failed():

@@ -24,6 +24,7 @@
   <nav aria-label="{{ t('Main') }}" style="display: contents">
     <a class="pill" href="/"{% if path == "/" %} aria-current="page"{% endif %}>{{ t("Dashboard") }}</a>
     {% if user %}
+    <a class="pill" href="/map"{% if path == "/map" %} aria-current="page"{% endif %}>{{ t("Network map") }}</a>
     <a class="pill" href="/discovered"{% if path.startswith("/discovered") %} aria-current="page"{% endif %}>{{ t("Newly discovered") }}{% if new_count %} <span class="badge">{{ new_count }}</span>{% endif %}</a>
     <a class="pill" href="/scans"{% if path.startswith("/scans") %} aria-current="page"{% endif %}>{{ t("Scans") }}</a>
     {% endif %}

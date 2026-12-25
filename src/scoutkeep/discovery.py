@@ -21,7 +21,7 @@ from .models import ScanRun, Service, Tile, utcnow
 from .scanner import fingerprints as fpmod
 from .scanner.core import Finding, ScanResult, check_many, scan
 from .scanner.targets import RangeError, expand
-from .settings import load_scan
+from .settings import ScanSettings, load_scan, save_scanned
 
 log = logging.getLogger(__name__)
 
@@ -236,7 +236,7 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun | None
         return _get(run_id)
 
     try:
-        _finish(run_id, result, stop, {str(h) for h in hosts})
+        _finish(run_id, result, stop, {str(h) for h in hosts}, cfg)
     except Exception as e:  # never leave the run "running": it would block every later scan
         log.exception("storing the results of scan %s failed", run_id)
         try:
@@ -257,7 +257,9 @@ def run_full(run_id: int, stop: threading.Event | None = None) -> ScanRun | None
     return _get(run_id)
 
 
-def _finish(run_id: int, result: ScanResult, stop: threading.Event | None, scanned: set[str]) -> None:
+def _finish(
+    run_id: int, result: ScanResult, stop: threading.Event | None, scanned: set[str], cfg: ScanSettings
+) -> None:
     with db.session() as s, s.begin():
         run = s.get(ScanRun, run_id)
         run.finished_at = utcnow()
@@ -269,6 +271,7 @@ def _finish(run_id: int, result: ScanResult, stop: threading.Event | None, scann
         else:
             run.new = record(s, result, run.finished_at)
             run.found, run.status = len(result.findings), "done"
+            save_scanned(s, cfg)
             if gone := drop_outside(s, scanned):
                 log.info("full scan %s: %s suggestion(s) outside the scan ranges removed", run_id, gone)
         old = list(

@@ -286,6 +286,44 @@ DE = {
     "failed: {error}": "Fehler: {error}",
     "waiting": "wartet",
     "No round yet.": "Noch kein Rundgang.",
+    # network map
+    "Network map": "Netzkarte",
+    "Every square is an address. Click one to see what is behind it.": (
+        "Jedes Feld ist eine Adresse. Klick eins an, um zu sehen, was dahintersteckt."
+    ),
+    "No network yet.": "Noch kein Netz.",
+    "Networks": "Netze",
+    "ScoutKeep looks here: {ranges}.": "ScoutKeep sucht hier: {ranges}.",
+    "ScoutKeep does not look here: no scan range covers this network.": (
+        "ScoutKeep sucht hier nicht: Kein Scanbereich deckt dieses Netz ab."
+    ),
+    "A scan is running.": "Gerade läuft ein Scan.",
+    "Last scan {when}.": "Letzter Scan {when}.",
+    "No scan has finished yet.": "Es ist noch kein Scan durchgelaufen.",
+    "Scan ranges": "Scanbereiche",
+    "Addresses in {net}": "Adressen in {net}",
+    "with services": "mit Diensten",
+    "newly discovered": "neu entdeckt",
+    "found, not on the dashboard": "gefunden, nicht auf dem Dashboard",
+    "nothing found": "nichts gefunden",
+    "skipped": "ausgelassen",
+    "not scanned": "nicht gescannt",
+    "not scanned yet": "noch nicht gescannt",
+    "hidden services only": "nur ausgeblendete Dienste",
+    "new": "neu",
+    "Web service": "Webdienst",
+    "Service": "Dienst",
+    "new, seen {when}": "neu, gesehen {when}",
+    "under Later, seen {when}": "unter „Später“, gesehen {when}",
+    "{n} hidden": "{n} ausgeblendet",
+    "“Nothing found” does not mean free: ScoutKeep only sees devices with one of its ports open. It says nothing about addresses that are not scanned.": (
+        "„Nichts gefunden“ heißt nicht frei: ScoutKeep sieht nur Geräte, bei denen einer der gesuchten "
+        "Ports offen ist. Über nicht gescannte Adressen sagt die Karte nichts."
+    ),
+    "Not on the map": "Nicht auf der Karte",
+    "Tiles whose address is a name or lies on the internet.": (
+        "Kacheln, deren Adresse ein Name ist oder im Internet liegt."
+    ),
     # login
     "Name or password is wrong.": "Name oder Passwort stimmt nicht.",
     "Forgot the password? On the server: scoutkeep-admin set-password": (

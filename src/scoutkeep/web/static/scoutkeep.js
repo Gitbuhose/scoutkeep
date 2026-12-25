@@ -9,7 +9,7 @@
     // A browser allows only 6 connections per server over HTTP/1.1, and every open stream holds one.
     // So only a visible tab keeps its stream; a tab coming back reconnects, and the first event
     // (how things are now) refreshes the page if something changed while it was in the background.
-    var scope = document.getElementById("scan-status") ? "scans" : "dashboard";
+    var scope = document.getElementById("scan-status") ? "scans" : document.getElementById("map-body") ? "map" : "dashboard";
     var es = null;
     // the state token of what the page shows: from the page itself, then from the last event
     var last = document.body.dataset.state ? JSON.stringify(document.body.dataset.state) : null;
@@ -303,6 +303,44 @@
     document.body.addEventListener("htmx:afterSwap", function () { tick(); inStep(); });
   }
 
+  // Network map: a click on a square with services marks it and its card, the address (#ip-...) holds the
+  // choice; any other square only says what it is. A live refresh brings a new map, marked again here.
+  function setupMap() {
+    if (!document.getElementById("map-body")) return;
+    var text = null; // the last square without a card that was clicked
+    function mark() {
+      document.querySelectorAll("#map-body .picked").forEach(function (el) { el.classList.remove("picked"); });
+      var hash = location.hash;
+      var cell = Array.prototype.filter.call(document.querySelectorAll("[data-net-map] .cell"), function (c) {
+        return text !== null ? c.textContent === text : hash && c.getAttribute("href") === hash;
+      })[0];
+      var card = text === null && hash ? document.getElementById(hash.slice(1)) : null;
+      if (cell) cell.classList.add("picked");
+      if (card) card.classList.add("picked");
+      var line = document.querySelector("[data-net-picked]");
+      if (line) line.textContent = cell ? cell.title : "";
+      return card;
+    }
+    document.addEventListener("click", function (e) {
+      var c = e.target.closest("[data-net-map] .cell");
+      if (!c || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      var href = c.getAttribute("href");
+      if (href && href[0] !== "#") return; // hidden services: to their list
+      if (href) e.preventDefault();
+      text = href ? null : c.textContent;
+      history.replaceState(null, "", href || location.pathname + location.search);
+      var card = mark();
+      if (card) {
+        var calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        card.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "nearest" });
+      }
+    });
+    window.addEventListener("hashchange", function () { text = null; mark(); });
+    // afterSettle too: until then htmx gives elements with an id their old attributes, then the new ones
+    ["htmx:afterSwap", "htmx:afterSettle"].forEach(function (ev) { document.body.addEventListener(ev, mark); });
+    mark();
+  }
+
   function setupToast() {
     var t = document.querySelector("[data-autohide]");
     if (!t) return;
@@ -323,6 +361,7 @@
     setupCards();
     setupThemeSwitch();
     setupRadar();
+    setupMap();
     setupToast();
   });
 })();

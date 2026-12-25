@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from scoutkeep import auth, db, discovery, worker
 from scoutkeep.models import Category, ScanRun, Service, Tile
-from scoutkeep.settings import ScanRange, load_scan, save_scan
+from scoutkeep.settings import Exclusion, ScanRange, load_scan, save_scan, save_scanned
 from scoutkeep.web.app import ASSET_FILES, HERE, create_app, state_token
 
 PASSWORD = "secret-password"
@@ -472,7 +472,7 @@ def test_pages_carry_the_state_the_live_stream_compares_with(admin):
     from scoutkeep.web.app import state_token
 
     with db.session() as s:
-        dash, scans = state_token(s), state_token(s, progress=True)
+        dash, scans = state_token(s), state_token(s, "scans")
     assert f'<body data-state="{dash}">' in admin.get("/").text
     assert f'<body data-state="{scans}">' in admin.get("/scans").text
     admin.post("/logout", headers={"origin": "http://testserver"})
@@ -489,12 +489,12 @@ def test_dashboard_events_ignore_scan_progress():
         run = discovery.request_scan(s)
         run.status = "running"
     with db.session() as s:
-        dash, scans = state_token(s), state_token(s, progress=True)
+        dash, scans = state_token(s), state_token(s, "scans")
     with db.session() as s, s.begin():
         s.get(ScanRun, run.id).done = 500
     with db.session() as s:
         assert state_token(s) == dash
-        assert state_token(s, progress=True) != scans
+        assert state_token(s, "scans") != scans
 
 
 def test_subdomain_of_a_tile_is_opened_first(admin):
@@ -796,3 +796,176 @@ def test_response_times_refresh_only_the_dashboard_that_shows_them(admin):
         s.scalars(select(Tile)).one().latency_ms = 7.0
     after = tokens()
     assert [a != b for a, b in zip(before, after, strict=True)] == [True, False, False]
+
+
+# --- network map --------------------------------------------------------------------------------
+
+
+def set_ranges(*specs: str, skip: tuple[tuple[str, str], ...] = (), scanned: bool = True) -> None:
+    """Scan settings; scanned: as if a scan with them had finished."""
+    with db.session() as s, s.begin():
+        cfg = load_scan(s)
+        cfg.ranges = [ScanRange(name="Servers", spec=x) for x in specs]
+        cfg.exclusions = [Exclusion(address=a, note=n) for a, n in skip]
+        save_scan(s, cfg)
+        if scanned:
+            save_scanned(s, cfg)
+
+
+def add_tile(name: str, url: str, online: bool | None = True, **kw) -> int:
+    with db.session() as s, s.begin():
+        cat = s.scalars(select(Category)).first() or Category(name="Tools")
+        tile = Tile(name=name, url=url, category=cat, online=online, **kw)
+        s.add(tile)
+        s.flush()
+        return tile.id
+
+
+def cells(page: str) -> dict[int, tuple[str, str]]:
+    """Last part of the address -> (classes, label) of the squares on the map."""
+    found = re.findall(r'class="cell ([^"]+)"(?: href="[^"]+")? title="([^"]+)"[^>]*>(\d+)<', page)
+    return {int(n): (state, label) for state, label, n in found}
+
+
+def test_map_needs_login():
+    with client() as c:
+        for url in ("/map", "/part/map"):
+            assert c.get(url).status_code == 303
+        assert 'href="/map"' not in c.get("/").text
+
+
+def test_map_without_a_network(admin):
+    page = admin.get("/map").text
+    assert "No network yet." in page
+    assert cells(page) == {}
+
+
+def test_map_squares(admin):
+    set_ranges("192.0.2.1-71", skip=(("192.0.2.1", "Gateway"), ("192.0.2.2", "")))
+    add_tile("Wiki", "http://192.0.2.10/")
+    add_tile("Git", "http://192.0.2.11:3000/", online=False)
+    add_tile("Fresh", "http://192.0.2.12/", online=None)
+    add_service(host="192.0.2.13", title="Hello")
+    add_service(host="192.0.2.14", state="later")
+    add_service(host="192.0.2.15", state="ignored")
+    add_service(host="192.0.2.10", port=9000)  # a host on the dashboard with something new
+    add_tile("Far", "http://192.0.2.200/")  # outside the range, but a tile
+    got = cells(admin.get("/map").text)
+    assert len(got) == 256
+    assert got[10][0] == "active has-new" and got[10][1].startswith("192.0.2.10 · Wiki, ")
+    assert got[11] == ("lost", "192.0.2.11 · Git · not reachable")
+    assert got[12][0] == "active"
+    assert got[13] == ("new", "192.0.2.13 · Hello · new")
+    assert got[14][0] == "known"
+    assert got[15] == ("known", "192.0.2.15 · hidden services only")
+    assert got[1] == ("skipped", "192.0.2.1 · skipped (Gateway)")
+    assert got[2] == ("skipped", "192.0.2.2 · skipped")
+    assert got[71] == ("none", "192.0.2.71 · nothing found")
+    # what is not scanned must not look like a free address
+    for n in (0, 72, 199, 255):
+        assert got[n] == ("out", f"192.0.2.{n} · not scanned")
+    assert got[200][0] == "active"
+
+
+def test_map_legend_counts_every_square(admin):
+    set_ranges("192.0.2.1-71", skip=(("192.0.2.1", ""),))
+    add_tile("Wiki", "http://192.0.2.10/")
+    legend = re.search(r'class="net-legend">(.*?)</ul>', admin.get("/map").text, re.DOTALL).group(1)
+    counts = {k: int(n) for k, n in re.findall(r'<i class="cell (\w+)".*?<strong>(\d+)<', legend)}
+    assert counts == {"active": 1, "none": 69, "skipped": 1, "out": 185}
+
+
+def test_map_says_when_a_range_was_not_scanned_yet(admin):
+    set_ranges("192.0.2.1-71")
+    set_ranges("192.0.2.1-99", scanned=False)
+    got = cells(admin.get("/map").text)
+    assert got[71] == ("none", "192.0.2.71 · nothing found")
+    assert got[72] == ("out", "192.0.2.72 · not scanned yet")
+    assert got[100] == ("out", "192.0.2.100 · not scanned")
+
+
+def test_map_before_and_after_scans_that_did_not_store_their_ranges(admin):
+    set_ranges("192.0.2.0/24", scanned=False)
+    assert cells(admin.get("/map").text)[5][1] == "192.0.2.5 · not scanned yet"
+    with db.session() as s, s.begin():
+        s.add(ScanRun(kind="full", status="done", started_at=datetime(2026, 1, 1)))
+    assert cells(admin.get("/map").text)[5][1] == "192.0.2.5 · nothing found"
+
+
+def test_map_cards(admin):
+    set_ranges("192.0.2.0/24")
+    tile = add_tile("Wiki", "http://192.0.2.10:3000/", public_url="https://wiki.example.com")
+    new = add_service(host="192.0.2.10", port=9000)
+    add_service(host="192.0.2.10", port=9001, state="ignored", title="Do not show")
+    add_service(host="192.0.2.15", state="ignored")
+    page = admin.get("/map").text
+    assert re.search(rf'id="entry-tile-{tile}" href="https://wiki.example.com"', page)
+    assert f'href="/discovered?tab=new&accept={new}"' in page
+    assert 'href="#ip-192.0.2.10"' in page and 'id="ip-192.0.2.10"' in page
+    # hidden services: counted, not named, and without a card of their own
+    assert "1 hidden" in page and "Do not show" not in page
+    assert 'id="ip-192.0.2.15"' not in page
+    assert re.search(r'id="cell-15"[^>]* href="/discovered\?tab=ignored"', page)
+
+
+def test_map_controls_keep_the_focus_over_a_refresh(admin):
+    set_ranges("192.0.2.0/24", "198.51.100.0/24")
+    add_tile("Wiki", "http://192.0.2.10:3000/")
+    add_service(host="192.0.2.10", port=9000)
+    add_service(host="192.0.2.10", port=9001, state="ignored")
+    controls = re.findall(r"<(?:a|button)\b[^>]*>", admin.get("/part/map").text)
+    assert len(controls) == 2 + 2 + 1 + 4  # networks, ranges and scan, square, card
+    assert [c for c in controls if " id=" not in c] == []
+
+
+def test_map_with_several_networks(admin):
+    set_ranges("192.0.2.0/24", "198.51.100.0/24")
+    add_tile("Second", "http://198.51.100.7/")
+    page = admin.get("/map").text  # opens where something was found
+    assert "192.0.2.0/24 · 0" in page and "198.51.100.0/24 · 1" in page
+    assert cells(page)[7][1] == "198.51.100.7 · Second"
+    page = admin.get("/map?net=192.0.2.0").text
+    assert cells(page)[7][1] == "192.0.2.7 · nothing found"
+    assert "/part/map?theme=warm&net=192.0.2.0" in page  # a refresh stays in this network
+    assert "Second" not in page
+    assert cells(admin.get("/map?net=nonsense").text)[7][1] == "198.51.100.7 · Second"
+
+
+def test_map_tiles_without_a_place(admin):
+    set_ranges("192.0.2.0/24")
+    add_tile("By name", "https://shop.example.com/")
+    add_tile("Internet", "https://1.1.1.1/")
+    page = admin.get("/map").text
+    assert "net-tabs" not in page  # an address on the internet opens no network
+    rest = page.split("Not on the map")[1]
+    assert "By name" in rest and "Internet" in rest
+
+
+def test_map_survives_a_stored_range_that_is_not_valid(admin):
+    set_ranges("nonsense", "192.0.2.0/24")
+    assert cells(admin.get("/map").text)[5][0] == "none"
+
+
+def test_map_notices_what_the_dashboard_need_not(admin):
+    set_ranges("192.0.2.1-71")
+    svc = add_service(state="later")
+
+    def tokens():
+        with db.session() as s:
+            return state_token(s), state_token(s, "map")
+
+    dash, on_map = tokens()
+    page = admin.get("/map").text
+    assert f'data-state="{on_map}"' in page
+    with db.session() as s, s.begin():
+        s.get(Service, svc).state = "ignored"
+    assert tokens()[0] == dash and tokens()[1] != on_map
+    on_map = tokens()[1]
+    set_ranges("192.0.2.1-99", scanned=False)
+    assert tokens()[1] != on_map
+
+
+def test_map_in_german_and_in_the_other_look(admin):
+    set_ranges("192.0.2.1-71")
+    page = admin.get("/map?lang=de&theme=leitstand").text
+    assert "Netzkarte" in page and "nicht gescannt" in page and "leitstand.css" in page

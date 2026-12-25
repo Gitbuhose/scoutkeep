@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import math
 import re
@@ -32,8 +33,8 @@ from ..config import get_settings
 from ..models import AdminUser, Category, ScanRun, Service, Tile, WorkerHeartbeat, utcnow
 from ..scanner import fingerprints as fpmod
 from ..scanner.core import MAX_CONCURRENCY, host_key
-from ..scanner.targets import SPEC_PATTERN, RangeError, clean_spec, parse, parse_ports
-from ..settings import Exclusion, ScanRange, load_scan, save_scan
+from ..scanner.targets import SPEC_PATTERN, RangeError, clean_spec, expand, parse, parse_ports
+from ..settings import Exclusion, ScanRange, load_scan, load_scanned, save_scan
 from .fmt import Fmt, color, initials
 from .i18n import pick_lang, translator
 
@@ -45,6 +46,8 @@ WORKER_STALE = timedelta(seconds=60)
 STATES = ("new", "later", "ignored")
 ICON_KINDS = ("lib", "favicon", "letter")
 THEMES = ("warm", "leitstand")
+# The live stream of a page: what counts as a change differs, see state_token.
+SCOPES = {"dashboard.html": "dashboard", "scans.html": "scans", "map.html": "map"}
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
 SAFE_IMAGE_HEADERS = {
     # An SVG opened directly must not run scripts; images in <img> never do.
@@ -265,10 +268,175 @@ def _count(spec: str) -> int:
         return 0
 
 
-def state_token(s: Session, progress: bool = False, latency: bool = False) -> str:
+# --- network map --------------------------------------------------------------------------------
+
+
+def _expanded(specs: list[str]) -> set[int]:
+    """The addresses of all ranges as numbers; a stored range that is not valid counts as empty."""
+    out: set[int] = set()
+    for spec in specs:
+        try:
+            out.update(int(a) for a in expand([spec]))
+        except RangeError:
+            continue
+    return out
+
+
+def _ipv4(host: str) -> ipaddress.IPv4Address | None:
+    try:
+        return ipaddress.IPv4Address(host)
+    except ValueError:
+        return None
+
+
+def map_data(s: Session, f: Fmt, wanted: str | None) -> dict:
+    """The network map: one /24 as a grid of addresses and a card for every address with services.
+
+    A square says only what ScoutKeep knows. "Nothing found" is for addresses the last finished scan
+    really tried; everything else is "not scanned", so it does not look free."""
+    cfg, before = load_scan(s), load_scanned(s)
+    last = s.scalars(
+        select(ScanRun).where(ScanRun.kind == "full", ScanRun.status == "done").order_by(ScanRun.id.desc())
+    ).first()
+    ranges = _expanded([r.spec for r in cfg.ranges])
+    skipped: dict[int, str] = {}
+    for e in cfg.exclusions:
+        for n in _expanded([e.address]):
+            skipped[n] = skipped.get(n) or e.note
+    if before is not None:
+        tried = _expanded([r.spec for r in before.ranges]) - _expanded([e.address for e in before.exclusions])
+    else:  # finished scans of an older version did not store their ranges
+        tried = ranges if last is not None else set()
+
+    # host -> its services; "tile" is what the dashboard shows, "service" a suggestion or a hidden one
+    hosts: dict[str, list[dict]] = {}
+    cats = s.scalars(
+        select(Category)
+        .options(selectinload(Category.tiles).selectinload(Tile.service))
+        .order_by(Category.position, Category.id)
+    )
+    for i, cat in enumerate(cats):
+        for tile in cat.tiles:
+            host, port = discovery.tile_target(tile) or (urlsplit(tile.url).netloc, None)
+            hosts.setdefault(host, []).append({"kind": "tile", "port": port, **tile_view(tile, i, f)})
+    fps = fingerprints()
+    pending = {svc.id for svc in new_services(s)}
+    for i, svc in enumerate(s.scalars(select(Service).where(Service.state != "accepted"))):
+        if svc.state == "new" and svc.id not in pending:  # only redirects to another found service
+            continue
+        view = service_view(svc, fps, f, i)
+        if not view["known"]:  # the address is there already
+            view["name"] = svc.title or (f.t("Web service") if svc.scheme else f.t("Service"))
+        hosts.setdefault(svc.host, []).append({"kind": svc.state, "port": svc.port, **view})
+
+    # The networks: those of the scan ranges, and those of services found elsewhere. A public address
+    # outside the ranges (a tile for something on the internet) opens no network of its own.
+    nets = {n >> 8 for n in ranges}
+    for host in hosts:
+        if (ip := _ipv4(host)) and not ip.is_global:
+            nets.add(int(ip) >> 8)
+    on_map: dict[int, dict] = {}
+    elsewhere = []
+    for host in sorted(hosts, key=host_key):
+        entries = sorted(hosts[host], key=lambda e: (e["port"] or 0, e["name"].lower()))
+        view = map_host(host, entries, f)
+        ip = _ipv4(host)
+        if ip and int(ip) >> 8 in nets:
+            on_map[int(ip)] = view
+        else:
+            elsewhere.append(view)
+
+    tabs = []
+    for net in sorted(nets):
+        base = str(ipaddress.IPv4Address(net << 8))
+        count = sum(1 for n in on_map if n >> 8 == net)
+        tabs.append({"net": net, "id": base, "spec": f"{base}/24", "hosts": count})
+    chosen = next((x for x in tabs if x["id"] == wanted), None)
+    if chosen is None:  # the first network where something was found
+        chosen = next((x for x in tabs if x["hosts"]), tabs[0] if tabs else None)
+    cells, counts, looked = [], {}, []
+    if chosen:
+        first = chosen["net"] << 8
+        for n in range(first, first + 256):
+            cell = map_cell(n, on_map.get(n), n in ranges, n in tried, skipped.get(n), f)
+            cells.append(cell)
+            counts[cell["state"]] = counts.get(cell["state"], 0) + 1
+        for r in cfg.ranges:
+            if any(n >> 8 == chosen["net"] for n in _expanded([r.spec])):
+                looked.append(r.spec if r.name == r.spec else f"{r.spec} ({r.name})")
+    return {
+        "tabs": tabs,
+        "chosen": chosen,
+        "cells": cells,
+        "counts": counts,
+        "looked": looked,
+        "hosts": [v for n, v in on_map.items() if chosen and n >> 8 == chosen["net"] and v["entries"]],
+        "elsewhere": [v for v in elsewhere if v["entries"]],
+        "last": last,
+        "has_ranges": bool(cfg.ranges),
+        "active": discovery.active_run(s),
+    }
+
+
+def map_host(host: str, entries: list[dict], f: Fmt) -> dict:
+    """One address. What the admin hid is only counted: it was not to be shown again."""
+    shown = [e for e in entries if e["kind"] != "ignored"]
+    tiles = [e for e in shown if e["kind"] == "tile"]
+    new = any(e["kind"] == "new" for e in shown)
+    if any(e["online"] is not False for e in tiles):
+        state = "active"
+    elif new:
+        state = "new"
+    elif tiles:
+        state = "lost"
+    else:
+        state = "known"
+    names = [e["name"] for e in shown]
+    text = ", ".join(names[:4]) + (" …" if len(names) > 4 else "")
+    if not shown:
+        text = f.t("hidden services only")
+    elif state == "lost":
+        text += " · " + f.t("not reachable")
+    elif new:
+        text += " · " + f.t("new")
+    return {
+        "address": host,
+        "state": state,
+        "extra_new": new and state == "active",
+        "entries": shown,
+        "hidden": len(entries) - len(shown),
+        "text": text,
+    }
+
+
+def map_cell(n: int, host: dict | None, in_range: bool, was_tried: bool, skipped: str | None, f: Fmt) -> dict:
+    """One square. skipped: the note of the exclusion, None if the address is not excluded."""
+    address = str(ipaddress.IPv4Address(n))
+    if host is not None:
+        state, text = host["state"], host["text"]
+    elif skipped is not None:
+        state, text = "skipped", f.t("skipped") + (f" ({skipped})" if skipped else "")
+    elif not in_range:
+        state, text = "out", f.t("not scanned")
+    elif not was_tried:
+        state, text = "out", f.t("not scanned yet")
+    else:
+        state, text = "none", f.t("nothing found")
+    return {
+        "address": address,
+        "last": n & 255,
+        "state": state,
+        "extra_new": bool(host and host["extra_new"]),
+        "label": f"{address} · {text}",
+        "href": (f"#ip-{address}" if host["entries"] else "/discovered?tab=ignored") if host else None,
+    }
+
+
+def state_token(s: Session, scope: str = "dashboard", latency: bool = False) -> str:
     """Changes whenever something on screen should change; the events stream compares it. The
-    progress of a running scan only counts for the Scans page (progress=True), the response times
-    only for the dashboard in the theme Leitstand, which shows them (latency=True)."""
+    progress of a running scan only counts for the Scans page (scope "scans"), every service and the
+    scan ranges for the network map (scope "map"), the response times only for the dashboard in the
+    theme Leitstand, which shows them (latency=True)."""
     new = s.scalar(select(func.count()).select_from(Service).where(Service.state == "new"))
     tiles = s.execute(
         select(Tile.id, Tile.online, Tile.category_id, Tile.position, Tile.name, Tile.url, Tile.public_url)
@@ -276,8 +444,13 @@ def state_token(s: Session, progress: bool = False, latency: bool = False) -> st
     run = discovery.active_run(s)
     last = s.scalar(select(func.max(ScanRun.id)).where(ScanRun.kind == "full"))
     w = worker_status()["running"]
-    scan = run and (run.id, run.status, run.done if progress else None)
+    scan = run and (run.id, run.status, run.done if scope == "scans" else None)
     raw = repr((new, sorted(tiles), scan, last, w))
+    if scope == "map":
+        services = s.execute(select(Service.id, Service.state, Service.fingerprint, Service.title)).all()
+        cfg, before = load_scan(s), load_scanned(s)
+        raw += repr((sorted(services, key=lambda x: x.id), cfg.ranges, cfg.exclusions))
+        raw += repr(before and (before.ranges, before.exclusions))
     if latency:
         raw += repr(
             sorted((i, round(ms)) for i, ms in s.execute(select(Tile.id, Tile.latency_ms)) if ms is not None)
@@ -350,15 +523,11 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         if new_count is None and s is not None and user is not None:
             new_count = len([x for x in new_services(s) if x.state == "new"])
         # what the page shows, for the live stream of a tab that was loaded in the background; only on
-        # the two pages with a stream (their routes already checked who may see them)
-        live = s is not None and name in ("dashboard.html", "scans.html")
+        # the pages with a stream (their routes already checked who may see them)
+        scope = SCOPES.get(name)
         state = ""
-        if live:
-            state = state_token(
-                s,
-                progress=name == "scans.html",
-                latency=name == "dashboard.html" and theme == "leitstand",
-            )
+        if s is not None and scope:
+            state = state_token(s, scope, latency=scope == "dashboard" and theme == "leitstand")
         resp = templates.TemplateResponse(
             request,
             name,
@@ -429,6 +598,22 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     def dashboard_part(request: Request) -> HTMLResponse:
         with db.session() as s:
             return render(request, "_dashboard_body.html", s, oob=True, **dashboard_context(request, s))
+
+    # --- network map ------------------------------------------------------------------------
+
+    def map_context(request: Request, s: Session) -> dict:
+        user = require_admin(request, s)
+        return {"user": user, "map": map_data(s, Fmt(lang_of(request)), request.query_params.get("net"))}
+
+    @app.get("/map", response_class=HTMLResponse)
+    def network_map(request: Request) -> HTMLResponse:
+        with db.session() as s:
+            return render(request, "map.html", s, **map_context(request, s))
+
+    @app.get("/part/map", response_class=HTMLResponse)
+    def network_map_part(request: Request) -> HTMLResponse:
+        with db.session() as s:
+            return render(request, "_map_body.html", s, **map_context(request, s))
 
     # --- newly discovered -------------------------------------------------------------------
 
@@ -1100,7 +1285,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
 
     @app.get("/events")
     async def events(request: Request, scope: str = "dashboard") -> Response:
-        """scope=dashboard: tiles and suggestions; scope=scans: also the progress of a running scan."""
+        """scope=dashboard: tiles and suggestions; scans: also the progress of a running scan; map: also
+        every service and the scan ranges."""
         latency = scope == "dashboard" and theme_of(request) == "leitstand"
 
         def allowed() -> bool:
@@ -1112,7 +1298,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
 
         def token() -> str:
             with db.session() as s:
-                return state_token(s, progress=scope == "scans", latency=latency)
+                return state_token(s, scope, latency=latency)
 
         async def stream():
             last, quiet, sent = None, 0.0, 0
