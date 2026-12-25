@@ -72,6 +72,8 @@ DE = {
         "Kategorien am Griff ziehen."
     ),
     "+ Add a tile yourself": "+ Selbst eine Kachel anlegen",
+    "Categories": "Kategorien",
+    "All": "Alle",
     "Move category": "Kategorie verschieben",
     "Category name": "Name der Kategorie",
     # newly discovered

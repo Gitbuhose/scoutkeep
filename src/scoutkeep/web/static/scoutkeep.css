@@ -96,7 +96,11 @@ footer { text-align: center; color: var(--muted); font-size: 13px; padding: 16px
 .banner strong { font-weight: 900; }
 .banner .btn { height: 40px; }
 
+.tabs.cat-tabs { display: flex; flex-wrap: wrap; width: fit-content; max-width: 100%; margin-bottom: 24px; border-radius: 26px; }
+.cat-tabs a { flex: none; white-space: nowrap; }
 .cat { margin-bottom: 30px; }
+/* one category chosen: its tab already names it, the heading stays for screen readers */
+.cats.one .cat-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .cat-head { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; }
 .cat-name { display: inline-block; padding: 4px 14px; border-radius: 999px; font-size: 15px; font-weight: 900;
   background: var(--t); color: var(--c); }
@@ -284,6 +288,8 @@ table.t tbody th { font-weight: 800; }
   main { padding: 8px 16px 32px; }
   .hello h1 { font-size: 32px; }
   .page-head h1 { font-size: 30px; }
+  .tabs.cat-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .cat-tabs::-webkit-scrollbar { display: none; }
   .actions { padding-left: 0; }
   .find .ico { width: 52px; height: 52px; border-radius: 18px; font-size: 18px; }
 }

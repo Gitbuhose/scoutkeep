@@ -37,9 +37,20 @@
 </section>
 {% endif %}
 
-<div class="cats{% if editing %} editing{% endif %}" data-sortable-cats>
+{# Every category stays in the page, the tab only hides the others: so the search finds all tiles.
+   scoutkeep.js switches without loading the page; without it the links do the same. #}
+{% if data.categories|length > 1 and not editing %}
+<nav class="tabs cat-tabs" aria-label="{{ t('Categories') }}" data-cat-tabs>
+  <a id="cat-tab-all" href="/" data-tab=""{% if tab is none %} aria-current="page"{% endif %}>{{ t("All") }}</a>
+  {% for cat in data.categories %}
+  <a id="cat-tab-{{ cat.id }}" href="/?cat={{ cat.id }}" data-tab="{{ cat.id }}"{% if tab == cat.id %} aria-current="page"{% endif %}>{{ cat.name }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+
+<div class="cats{% if editing %} editing{% endif %}{% if tab is not none %} one{% endif %}" data-sortable-cats>
 {% for cat in data.categories %}
-<section class="cat" data-cat="{{ cat.id }}">
+<section class="cat" data-cat="{{ cat.id }}"{% if tab is not none and tab != cat.id %} hidden{% endif %}>
   <div class="cat-head">
     {% if editing %}
     <button class="drag" type="button" data-cat-handle aria-label="{{ t('Move category') }}" title="{{ t('Move category') }}">⠿</button>

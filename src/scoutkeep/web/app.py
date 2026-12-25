@@ -352,6 +352,11 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             require_admin(request, s)
         f = Fmt(lang_of(request))
         data = dashboard_data(s, f)
+        editing = bool(user) and request.query_params.get("edit") == "1"
+        # The chosen tab (?cat=3). Unknown or gone: all. The edit mode always needs every category,
+        # to drag tiles from one into another.
+        wanted = request.query_params.get("cat")
+        tab = next((c["id"] for c in data["categories"] if str(c["id"]) == wanted and not editing), None)
         news = []
         if user is not None:
             fps = fingerprints()
@@ -362,7 +367,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             "data": data,
             "news": news,
             "news_known": [n["name"] for n in news if n["known"]][:3],
-            "editing": bool(user) and request.query_params.get("edit") == "1",
+            "editing": editing,
+            "tab": tab,
             "new_count": len(news),
             "has_ranges": discovery.has_ranges(s),
         }
