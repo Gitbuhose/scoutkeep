@@ -75,6 +75,8 @@ DE = {
     "Categories": "Kategorien",
     "All": "Alle",
     "Search": "Suchen",
+    "Switch to the look “Control room”": "Zum Design „Leitstand“ wechseln",
+    "Switch to the look “Warm”": "Zum Design „Warm“ wechseln",
     # dashboard in the theme Leitstand
     "Sector {spec}": "Sektor {spec}",
     "{n} sectors": "{n} Sektoren",
@@ -269,14 +271,6 @@ DE = {
     "At the same time": "Gleichzeitig",
     "At most per second": "Höchstens pro Sekunde",
     "Wait (s)": "Warten (s)",
-    "Appearance": "Aussehen",
-    "Applies to this browser only. The default is set in the configuration (SCOUTKEEP_THEME).": (
-        "Gilt nur für diesen Browser. Den Standard legt die Konfiguration fest (SCOUTKEEP_THEME)."
-    ),
-    "Warm": "Warm",
-    "friendly, light or dark like the system": "freundlich, hell oder dunkel wie das System",
-    "Control room": "Leitstand",
-    "always dark, with a radar": "immer dunkel, mit Radar",
     "The last rounds": "Die letzten Rundgänge",
     "When": "Wann",
     "How": "Wie",

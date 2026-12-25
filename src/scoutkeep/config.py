@@ -35,7 +35,7 @@ class Settings(BaseSettings):
 
     # Dashboard readable without login (ScoutKeep runs internally). Everything else needs the admin.
     public_dashboard: bool = True
-    # Look of the UI for browsers that have not chosen one under Scans > Appearance.
+    # Look of the UI for browsers that have not chosen one in the header.
     theme: Literal["warm", "leitstand"] = "warm"
     # Time zone for times in the UI, e.g. Europe/Berlin. Empty: the system's (in Docker: UTC).
     timezone: str = ""

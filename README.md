@@ -31,10 +31,10 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
   gone services turn grey with "asleep for 3 days", an optional subdomain per tile (a click opens it
   instead of the IP address; the status check stays with the IP address), Ctrl+K search, light and
   dark (follows the system), English and German.
-- **Two looks**, chosen per browser under *Scans > Appearance*: *Warm* (default) and *Control room*
+- **Two looks**, chosen per browser with the switch in the header: *Warm* (default) and *Control room*
   (German *Leitstand*), always dark, with a radar, a list with response times and new finds to accept
-  or ignore right on the dashboard. A wall display without login gets it with the address
-  `/?theme=leitstand`; `SCOUTKEEP_THEME` sets the default.
+  or ignore right on the dashboard. The address `/?theme=leitstand` chooses
+  it too; `SCOUTKEEP_THEME` sets the default.
 - **Scans:** "Look now" button, interval scan (default hourly), a quicker status check of the tiles
   (default every minute), scan history, rate limit and parallelism, so an IDS/IPS stays quiet.
 - **Admin login** for settings and suggestions; the dashboard can be public (default) or not.
@@ -189,10 +189,10 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
   Kachel, verschwundene Dienste grau mit „schläft seit 3 Tagen“, je Kachel optional eine Subdomain
   (ein Klick öffnet sie statt der IP-Adresse, der Status-Check bleibt bei der IP-Adresse), Suche mit
   Strg+K, hell und dunkel, Deutsch und Englisch.
-- **Zwei Designs**, je Browser wählbar unter *Scans > Aussehen*: *Warm* (Standard) und *Leitstand*,
+- **Zwei Designs**, je Browser wählbar mit dem Umschalter in der Kopfzeile: *Warm* (Standard) und *Leitstand*,
   immer dunkel, mit Radar, einer Liste mit Antwortzeiten und neuen Funden zum Übernehmen oder
-  Ignorieren direkt auf dem Dashboard. Ein Wandbildschirm ohne Login bekommt ihn mit der Adresse
-  `/?theme=leitstand`, den Standard setzt `SCOUTKEEP_THEME`.
+  Ignorieren direkt auf dem Dashboard. Auch die Adresse `/?theme=leitstand`
+  wählt ihn, den Standard setzt `SCOUTKEEP_THEME`.
 - **Scans:** Knopf „Jetzt nachsehen“, Intervall-Scan (stündlich), schneller Status-Check der
   Kacheln (jede Minute), Verlauf, Rate-Limit und Parallelität.
 - **Admin-Login** für Einstellungen und Vorschläge; das Dashboard ist wahlweise ohne Login lesbar.

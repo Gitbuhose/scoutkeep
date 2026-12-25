@@ -240,9 +240,6 @@ table.t thead th { font-size: 12px; font-weight: 500; }
 table.t tbody th { font-weight: 500; }
 .new-chip { border-radius: 3px; background: none; color: var(--warm); padding: 0; font-weight: 600; }
 .good, .badtext { font-weight: 500; }
-.theme { border-width: 1px; border-color: var(--edge2); border-radius: 6px; }
-.theme strong { font-weight: 600; } .theme small { font-weight: 400; }
-.swatch { border-radius: 4px; }
 
 /* search, toast */
 dialog.finder { border: 1px solid var(--edge2); border-radius: 6px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6); }

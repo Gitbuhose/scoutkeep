@@ -74,23 +74,6 @@
   </section>
 </div>
 
-<section class="panel look" id="appearance">
-  <h2>{{ t("Appearance") }}</h2>
-  <p class="hint">{{ t("Applies to this browser only. The default is set in the configuration (SCOUTKEEP_THEME).") }}</p>
-  <div class="themes">
-    <a class="theme" href="/scans?theme=warm#appearance"{% if theme == "warm" %} aria-current="true"{% endif %}>
-      <span class="swatch warm" aria-hidden="true"><i></i><i></i><i></i></span>
-      <strong>{{ t("Warm") }}</strong>
-      <small>{{ t("friendly, light or dark like the system") }}</small>
-    </a>
-    <a class="theme" href="/scans?theme=leitstand#appearance"{% if theme == "leitstand" %} aria-current="true"{% endif %}>
-      <span class="swatch leitstand" aria-hidden="true"><i></i><i></i><i></i></span>
-      <strong>{{ t("Control room") }}</strong>
-      <small>{{ t("always dark, with a radar") }}</small>
-    </a>
-  </div>
-</section>
-
 <section class="history">
   <h2>{{ t("The last rounds") }}</h2>
   <div class="scroll">

@@ -647,7 +647,7 @@ def set_theme(monkeypatch, value: str) -> None:
 def test_theme_is_chosen_per_browser(admin):
     page = admin.get("/scans").text
     assert 'data-theme="warm"' in page and "leitstand.css" not in page
-    assert 'href="/scans?theme=leitstand#appearance"' in page
+    assert "Appearance" not in page
     r = admin.get("/scans?theme=leitstand")
     assert r.cookies.get("theme") == "leitstand"
     for path in ("/", "/scans", "/discovered", "/tiles/new"):  # remembered, on every page
@@ -659,6 +659,22 @@ def test_theme_is_chosen_per_browser(admin):
     assert 'data-theme="leitstand"' in admin.get("/").text
     assert 'data-theme="warm"' in admin.get("/?theme=warm").text
     assert 'data-theme="warm"' in admin.get("/").text
+
+
+def test_theme_switch_is_in_the_header_of_every_page(admin):
+    def switch(c, path):
+        head = c.get(path).text.split("</header>")[0]
+        return re.search(
+            r'href="([^"]*)" aria-label="([^"]*)" title="[^"]*" data-theme-switch', head
+        ).groups()
+
+    for path in ("/", "/?edit=1", "/discovered", "/scans", "/tiles/new"):
+        assert switch(admin, path) == ("?theme=leitstand", "Switch to the look “Control room”"), path
+    admin.get("/?theme=leitstand")
+    assert switch(admin, "/scans") == ("?theme=warm", "Switch to the look “Warm”")
+    with client() as visitor:  # no login needed
+        for path in ("/", "/login"):
+            assert switch(visitor, path)[0] == "?theme=leitstand", path
 
 
 def test_default_theme_comes_from_the_configuration(monkeypatch):
