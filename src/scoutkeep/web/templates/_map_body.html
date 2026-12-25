@@ -1,0 +1,92 @@
+{% from "_macros.html" import icon %}
+{# The network map in every theme: one /24 as a grid, below it a card per address with services.
+   Squares with a card are links to it (#ip-...); scoutkeep.js marks the chosen one and shows what
+   any other square means. The figures in the legend say the same without colours. #}
+{% set chosen = map.chosen %}
+<div id="map-body" hx-get="/part/map?theme={{ theme }}{% if chosen %}&net={{ chosen.id }}{% endif %}" hx-trigger="sk-changed from:body" hx-swap="outerHTML">
+{% if not chosen %}
+<section class="empty">
+  <h2>{{ t("No network yet.") }}</h2>
+  <p>{{ t("Tell ScoutKeep where to look, then it finds the services by itself.") }}</p>
+  <p><a class="btn primary" id="map-setup" href="/scans">{{ t("Set up scan ranges") }}</a></p>
+</section>
+{% else %}
+{% if map.tabs|length > 1 %}
+<nav class="tabs net-tabs" aria-label="{{ t('Networks') }}">
+  {% for n in map.tabs %}
+  <a id="net-{{ n.id }}" href="/map?net={{ n.id }}"{% if n.net == chosen.net %} aria-current="page"{% endif %}>{{ n.spec }} · {{ n.hosts }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+
+<section class="panel net-panel">
+  <div class="net-head">
+    <h2>{{ chosen.spec }}</h2>
+    <p>{% if map.looked %}{{ t("ScoutKeep looks here: {ranges}.", ranges=map.looked|join(", ")) }}{% else %}{{ t("ScoutKeep does not look here: no scan range covers this network.") }}{% endif %}
+      {% if map.active %}{{ t("A scan is running.") }}{% elif map.last %}{{ t("Last scan {when}.", when=f.when(map.last.finished_at)) }}{% else %}{{ t("No scan has finished yet.") }}{% endif %}</p>
+    <a class="btn small" id="map-scans" href="/scans">{{ t("Scan ranges") }}</a>
+    {% if map.has_ranges and not map.active %}
+    <form class="inline" method="post" action="/scans/start"><button class="btn small primary" id="map-scan" type="submit">{{ t("Look now") }}</button></form>
+    {% endif %}
+  </div>
+
+  <div class="net-map" role="group" aria-label="{{ t('Addresses in {net}', net=chosen.spec) }}" data-net-map>
+    {% for c in map.cells %}
+    {% if c.href %}
+    <a id="cell-{{ c.last }}" class="cell {{ c.state }}{% if c.extra_new %} has-new{% endif %}" href="{{ c.href }}" title="{{ c.label }}" aria-label="{{ c.label }}">{{ c.last }}</a>
+    {% else %}
+    <span class="cell {{ c.state }}" title="{{ c.label }}" aria-hidden="true">{{ c.last }}</span>
+    {% endif %}
+    {% endfor %}
+  </div>
+  <p class="visually-hidden">{{ map.words }}</p>
+  <p class="net-picked" role="status" data-net-picked></p>
+
+  {% set names = [
+    ("active", t("with services")), ("new", t("newly discovered")), ("lost", t("not reachable")),
+    ("known", t("found, not on the dashboard")), ("none", t("nothing found")), ("skipped", t("skipped")),
+    ("out", t("not scanned"))] %}
+  <ul class="net-legend">
+    {% for key, text in names if map.counts.get(key) %}
+    <li><i class="cell {{ key }}" aria-hidden="true"></i>{{ text }} <strong>{{ map.counts[key] }}</strong></li>
+    {% endfor %}
+  </ul>
+  <p class="hint">{{ t("“Nothing found” does not mean free: ScoutKeep only sees devices with one of its ports open. It says nothing about addresses that are not scanned.") }}</p>
+</section>
+
+{% macro hosts(list) %}
+<div class="hosts">
+  {% for h in list %}
+  <article class="host {{ h.state }}" id="ip-{{ h.address }}">
+    <h3>{{ h.address }}</h3>
+    {% for e in h.entries %}
+    {% if e.kind == "tile" %}
+    <a class="entry{% if e.online is false %} off{% elif e.online is none %} unknown{% endif %}" id="entry-tile-{{ e.id }}" href="{{ e.url }}" target="_blank" rel="noopener" title="{{ e.title }}">
+      {{ icon(e.icon, e.initials, e.color, e.tint, dot=True) }}
+      <span class="what"><strong>{{ e.name }}</strong><small>{{ e.status if theme == "warm" else (t("active") if e.online else e.reading) }}</small></span>
+      {% if e.port %}<span class="port">:{{ e.port }}</span>{% endif %}
+    </a>
+    {% else %}
+    <div class="entry">
+      {{ icon(e.card_icon, e.initials, e.color, "#f4f1fb") }}
+      <span class="what"><a id="entry-svc-{{ e.id }}" href="{{ e.url }}" target="_blank" rel="noopener"><strong>{{ e.name }}</strong></a><small>{{ t("new, seen {when}", when=e.seen) if e.kind == "new" else t("under Later, seen {when}", when=e.seen) }}</small></span>
+      <a class="btn small{% if e.kind == 'new' %} warm{% endif %}" id="entry-accept-{{ e.id }}" href="/discovered?tab={{ e.kind }}&accept={{ e.id }}" aria-label="{{ t('Accept') }}: {{ e.name }}">{{ t("Accept") }}</a>
+      <span class="port">:{{ e.port }}</span>
+    </div>
+    {% endif %}
+    {% endfor %}
+    {% if h.hidden %}<a class="hidden-count" id="hidden-{{ h.address }}" href="/discovered?tab=ignored">{{ t("{n} hidden", n=h.hidden) }}</a>{% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% endmacro %}
+{{ hosts(map.hosts) }}
+{% if map.elsewhere %}
+<section class="elsewhere">
+  <h2>{{ t("Not on the map") }}</h2>
+  <p class="hint">{{ t("Tiles whose address is a name or lies on the internet.") }}</p>
+  {{ hosts(map.elsewhere) }}
+</section>
+{% endif %}
+{% endif %}
+</div>

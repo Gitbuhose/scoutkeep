@@ -78,6 +78,17 @@ def save_scan(s: Session, scan: ScanSettings) -> None:
     set_json(s, "scan", asdict(scan))
 
 
+def load_scanned(s: Session) -> ScanSettings | None:
+    """Ranges and exclusions of the last finished scan. They differ from load_scan() after a change in
+    the UI until the next scan. None: no scan has finished yet (or only with an older version)."""
+    d = get_json(s, "scanned")
+    return None if d is None else ScanSettings.from_dict(d)
+
+
+def save_scanned(s: Session, scan: ScanSettings) -> None:
+    set_json(s, "scanned", asdict(scan))
+
+
 def secret_key(s: Session) -> str:
     """Key for signing the login cookie; made once and kept in the database."""
     key = get_json(s, "secret_key")

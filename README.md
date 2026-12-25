@@ -35,6 +35,9 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
   (German *Leitstand*), always dark, with a radar, a list with response times and new finds to accept
   or ignore right on the dashboard. The address `/?theme=leitstand` chooses
   it too; `SCOUTKEEP_THEME` sets the default.
+- **Network map** (for the admin, in both looks): every address of a /24 as a square, with a card per
+  address and its services. A square tells "nothing found" from "skipped" and "not scanned (yet)", so an
+  address that was never tried does not look free.
 - **Scans:** "Look now" button, interval scan (default hourly), a quicker status check of the tiles
   (default every minute), scan history, rate limit and parallelism, so an IDS/IPS stays quiet.
 - **Admin login** for settings and suggestions; the dashboard can be public (default) or not.
@@ -193,6 +196,9 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
   immer dunkel, mit Radar, einer Liste mit Antwortzeiten und neuen Funden zum Übernehmen oder
   Ignorieren direkt auf dem Dashboard. Auch die Adresse `/?theme=leitstand`
   wählt ihn, den Standard setzt `SCOUTKEEP_THEME`.
+- **Netzkarte** (für den Admin, in beiden Designs): jede Adresse eines /24 als Feld, dazu eine Karte je
+  Adresse mit ihren Diensten. Ein Feld unterscheidet „nichts gefunden“ von „ausgelassen“ und „(noch)
+  nicht gescannt“, damit eine nie geprüfte Adresse nicht frei aussieht.
 - **Scans:** Knopf „Jetzt nachsehen“, Intervall-Scan (stündlich), schneller Status-Check der
   Kacheln (jede Minute), Verlauf, Rate-Limit und Parallelität.
 - **Admin-Login** für Einstellungen und Vorschläge; das Dashboard ist wahlweise ohne Login lesbar.

@@ -17,7 +17,7 @@
 :root {
   --bg: #f4f1fb; --card: #ffffff; --soft: #f4f1fb; --soft2: #e7e1f5; --fg: #231b3a; --muted: #6b5f8a;
   --text2: #4b4066; --accent: #6d28d9; --accent2: #7c3aed; --accent-soft: #ede5ff; --link: #5b21b6;
-  --warm: #c2410c; --warm-soft: #fff1e6; --ok: #16a34a; --ok-text: #15803d; --off: #766e8c;
+  --warm: #c2410c; --on-warm: #fff; --warm-soft: #fff1e6; --ok: #16a34a; --ok-text: #15803d; --off: #766e8c;
   --bad: #b91c1c; --hero-idle: #d5f3ee; --line: #eee9f7;
   --shadow: 0 4px 14px rgba(76, 46, 140, .07); --shadow-lift: 0 10px 30px rgba(76, 46, 140, .14);
   color-scheme: light;
@@ -26,7 +26,7 @@
   :root {
     --bg: #17121f; --card: #221b2e; --soft: #2b2339; --soft2: #2f2640; --fg: #efeaf8; --muted: #b3a8cc;
     --text2: #cfc6e2; --accent: #8b5cf6; --accent2: #a78bfa; --accent-soft: #33284a; --link: #c4b5fd;
-    --warm: #f97316; --warm-soft: #3a2619; --ok: #22c55e; --ok-text: #4ade80; --off: #8a819e;
+    --warm: #f97316; --on-warm: #231b3a; --warm-soft: #3a2619; --ok: #22c55e; --ok-text: #4ade80; --off: #8a819e;
     --bad: #f87171; --hero-idle: #183430; --line: #2f2640;
     --shadow: 0 4px 14px rgba(0, 0, 0, .25); --shadow-lift: 0 10px 30px rgba(0, 0, 0, .4);
     color-scheme: dark;
@@ -164,6 +164,62 @@ dialog.finder::backdrop { background: rgba(35, 27, 58, .35); }
 .page-head h1 { margin: 0 0 6px; font-size: 40px; }
 .page-head p { margin: 0; color: var(--muted); font-weight: 600; max-width: 720px; }
 
+/* network map: 256 squares; colour, outline and pattern differ, the number is always there */
+.net-tabs { display: flex; flex-wrap: wrap; width: fit-content; max-width: 100%; margin-bottom: 18px; border-radius: 26px; }
+.net-panel { margin-bottom: 24px; }
+.net-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 16px; }
+.net-panel .net-head h2 { margin: 0; }
+.net-head p { margin: 0; flex: 1 1 300px; color: var(--muted); font-weight: 600; font-size: 14px; }
+.net-map { display: grid; grid-template-columns: repeat(32, minmax(0, 1fr)); gap: 3px; }
+.cell { position: relative; display: grid; place-items: center; aspect-ratio: 1; min-width: 0; border-radius: 7px;
+  font-size: 11px; font-weight: 700; line-height: 1; color: var(--muted); cursor: default; }
+a.cell { cursor: pointer; font-weight: 900; }
+a.cell:hover { text-decoration: none; }
+.net-map .cell:hover { outline: 2px solid var(--fg); outline-offset: 1px; }
+.net-map .cell.picked { outline: 3px solid var(--fg); outline-offset: 1px; z-index: 1; }
+.cell.none { background: var(--soft2); color: var(--text2); }
+.cell.active { background: var(--accent); color: #fff; }
+.cell.new { background: var(--warm); color: var(--on-warm); }
+.cell.lost { border: 2px solid var(--off); color: var(--muted); }
+.cell.known { background: var(--accent-soft); border: 2px solid var(--accent2); color: var(--link); }
+.cell.skipped { background: var(--off); color: var(--card); }
+.cell.out { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--soft2) 4px 5px); }
+@media (prefers-color-scheme: dark) { .cell.none { background: #43385c; } .cell.active { background: #7c3aed; } }
+.cell.has-new::after { content: ""; position: absolute; right: -2px; top: -2px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--warm); border: 2px solid var(--card); }
+/* sticky: on a phone the end of the map may be off the screen */
+.net-picked { position: sticky; bottom: 0; z-index: 2; min-height: 24px; margin: 8px 0 0; padding: 3px 0; background: var(--card);
+  font-weight: 800; overflow-wrap: anywhere; }
+.net-picked:empty { background: none; }
+.net-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 10px; padding: 0; list-style: none; font-size: 14px;
+  font-weight: 600; color: var(--text2); }
+.net-legend li { display: inline-flex; align-items: center; gap: 7px; }
+.net-legend .cell { width: 16px; border-radius: 5px; }
+.net-legend .cell.out { border: 1px solid var(--soft2); }
+.net-legend strong { color: var(--fg); }
+.hosts { columns: 3 300px; column-gap: 16px; }
+.host { break-inside: avoid; margin-bottom: 16px; padding: 14px 16px; border-radius: 24px; background: var(--card); box-shadow: var(--shadow); scroll-margin: 16px; }
+.host.picked, .host:target { outline: 3px solid var(--accent2); outline-offset: -3px; }
+.host h3 { margin: 0 0 6px; font-size: 16px; overflow-wrap: anywhere; }
+.entry { display: flex; align-items: center; gap: 12px; margin: 0 -8px; padding: 6px 8px; border-radius: 14px; color: var(--fg); }
+a.entry:hover { text-decoration: none; background: var(--soft); }
+.entry .ico { width: 36px; height: 36px; border-radius: 12px; font-size: 13px; }
+.entry .ico img { width: 24px; height: 24px; }
+.entry .ico .dot { width: 13px; height: 13px; border-width: 2px; }
+.entry .what { flex: 1; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.entry .what a { color: inherit; }
+.entry strong { font-weight: 800; }
+.entry small { display: block; font-size: 13px; color: var(--muted); }
+.entry .port { font-size: 13px; font-weight: 700; color: var(--muted); }
+.entry.off .ico { background: var(--soft); color: var(--muted); filter: grayscale(1); }
+.entry.off strong { color: var(--muted); }
+.entry.off .dot { background: var(--off); }
+.entry.unknown .dot { background: var(--soft2); }
+.hidden-count { display: inline-block; margin-top: 4px; font-size: 13px; font-weight: 700; }
+.elsewhere { margin-top: 30px; }
+.elsewhere h2 { margin: 0; font-size: 20px; }
+.elsewhere .hint { margin: 2px 0 12px; }
+
 /* newly discovered */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 22px; }
 .toolbar .grow { flex: 1; }
@@ -292,6 +348,8 @@ table.t tbody th { font-weight: 800; }
   .tabs.cat-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .cat-tabs::-webkit-scrollbar { display: none; }
   .actions { padding-left: 0; }
+  .net-panel { padding: 18px 14px; }
+  .net-map { grid-template-columns: repeat(12, minmax(0, 1fr)); }
   .find .ico { width: 52px; height: 52px; border-radius: 18px; font-size: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {

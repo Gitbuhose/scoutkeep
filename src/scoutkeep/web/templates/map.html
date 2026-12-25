@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Network map") }} · ScoutKeep{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>{{ t("Network map") }}</h1>
+  <p>{{ t("Every square is an address. Click one to see what is behind it.") }}</p>
+</section>
+{% include "_map_body.html" %}
+{% endblock %}
