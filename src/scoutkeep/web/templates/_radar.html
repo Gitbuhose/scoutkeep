@@ -26,15 +26,17 @@
   </div>
   <dl class="readings">
     <div><dt>{{ t("Active") }}</dt><dd class="big">{{ data.online }}<small>/{{ data.total }}</small></dd></div>
-    {% if user %}<div><dt>{{ t("New contacts") }}</dt><dd class="big{% if news %} amber{% endif %}">{{ news|length }}</dd></div>{% endif %}
+    {% if user %}
+    <div><dt>{{ t("New contacts") }}</dt><dd class="big{% if news %} amber{% endif %}">{{ news|length }}</dd></div>
     <div><dt>{{ t("Last sweep") }}</dt><dd>{% if scan.last %}{{ f.when(scan.last.started_at) }} · {{ f.seconds(scan.last.started_at, scan.last.finished_at) }}{% else %}–{% endif %}</dd></div>
     <div><dt>{{ t("Next sweep") }}</dt><dd>{{ f.time(scan.next) if scan.next and not down else "–" }}</dd></div>
+    {% endif %}
   </dl>
   {% if user %}
   {% if running %}
-  <a class="btn sweep-btn" href="/scans">{{ t("The scan is running") }}</a>
+  <a class="btn sweep-btn" id="sweep-btn" href="/scans">{{ t("The scan is running") }}</a>
   {% elif scan.cfg.ranges %}
-  <form method="post" action="/scans/start"><button class="btn primary sweep-btn" type="submit">{{ t("Scan the sector now") if scan.cfg.ranges|length == 1 else t("Scan the sectors now") }}</button></form>
+  <form method="post" action="/scans/start"><button class="btn primary sweep-btn" id="sweep-btn" type="submit">{{ t("Scan the sector now") if scan.cfg.ranges|length == 1 else t("Scan the sectors now") }}</button></form>
   {% endif %}
   {% endif %}
 </section>

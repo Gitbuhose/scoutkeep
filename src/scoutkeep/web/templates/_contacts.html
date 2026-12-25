@@ -5,7 +5,7 @@
   {% for n in news[:5] %}
   <div class="contact">
     <strong>{{ n.name }}</strong>
-    <a class="addr" href="{{ n.url }}" target="_blank" rel="noopener">{{ n.address }}</a>
+    <a class="addr" id="contact-addr-{{ n.id }}" href="{{ n.url }}" target="_blank" rel="noopener">{{ n.address }}</a>
     <span class="how">{{ t("recognised") if n.known else t("unknown") }}</span>
     <a class="btn small warm" id="contact-{{ n.id }}" href="/discovered?accept={{ n.id }}" aria-label="{{ t('Accept') }}: {{ n.name }}">{{ t("Accept") }}</a>
     <form class="inline" method="post" action="/discovered/{{ n.id }}/state">
@@ -14,6 +14,6 @@
     </form>
   </div>
   {% endfor %}
-  {% if news|length > 5 %}<a class="more" href="/discovered">{{ t("{n} more", n=news|length - 5) }}</a>{% endif %}
+  {% if news|length > 5 %}<a class="more" id="contacts-more" href="/discovered">{{ t("{n} more", n=news|length - 5) }}</a>{% endif %}
 </section>
 {% endif %}

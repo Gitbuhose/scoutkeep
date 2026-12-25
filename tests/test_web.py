@@ -711,12 +711,40 @@ def test_radar_dashboard(admin):
 def test_radar_tells_visitors_nothing_of_the_admin(admin):
     admin.post("/scans/ranges", data={"name": "Server network", "spec": "192.0.2.0/24"})
     add_service(title="Secret app")
-    assert "192.0.2.10:3000" in admin.get("/?theme=leitstand").text
+    worker.beat(discovery.utcnow())
+    with db.session() as s, s.begin():
+        now = discovery.utcnow()
+        s.add(ScanRun(kind="full", status="done", started_at=now, finished_at=now + timedelta(seconds=43.2)))
+    page = admin.get("/?theme=leitstand").text
+    private = (
+        "192.0.2.10:3000",
+        "Sector",
+        "New contacts",
+        "new contact",
+        "Last sweep",
+        "43.2 s",
+        "Next sweep",
+    )
+    assert [p for p in private if p not in page] == []
     with client() as visitor:
-        page = visitor.get("/?theme=leitstand").text
-    assert 'class="scope' in page
-    for private in ("192.0.2.", "Secret app", "/scans", "New contacts", "new contact"):
-        assert private not in page, private
+        for path in ("/", "/part/dashboard"):
+            page = visitor.get(f"{path}?theme=leitstand").text
+            assert 'class="scope' in page
+            assert [p for p in (*private, "192.0.2.", "Secret app", "/scans") if p in page] == [], path
+
+
+def test_controls_keep_the_focus_over_a_refresh(admin):
+    """The radar page is replaced with every status check; htmx only gives the focus back to an element
+    with an id."""
+    admin.post("/scans/ranges", data={"name": "Server network", "spec": "192.0.2.0/24"})
+    for i in range(6):
+        add_service(port=3000 + i)
+    for cat in ("Tools", "Media"):
+        admin.post("/tiles", data={"name": cat, "category": cat, "url": f"http://{cat.lower()}.example.com/"})
+    part = admin.get("/part/dashboard?theme=leitstand").text
+    controls = re.findall(r"<(?:a|button)\b[^>]*>", part)
+    assert len(controls) == 5 * 3 + 1 + 1 + 3 + 2  # contacts, "more", scan button, tabs, tiles
+    assert [c for c in controls if " id=" not in c] == []
 
 
 def test_radar_says_when_nothing_scans(admin):
