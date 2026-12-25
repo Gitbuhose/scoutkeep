@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
 import time
+
+import pytest
 
 from scoutkeep.scanner import cli
 from scoutkeep.scanner import fingerprints as fpmod
 from scoutkeep.scanner.core import (
     RateLimiter,
+    _decode,
     extract_title,
     icon_links,
     scan,
@@ -30,8 +34,8 @@ def run(*args, **kw):
 
 
 def test_title_icon_links_and_sniffing():
-    assert extract_title(b"<TITLE lang=x>\n  Caf&eacute;  &amp; Co\n</title>") == "Café & Co"
-    assert extract_title(b"<html>no title</html>") is None
+    assert extract_title("<TITLE lang=x>\n  Caf&eacute;  &amp; Co\n</title>") == "Café & Co"
+    assert extract_title("<html>no title</html>") is None
     raw = (
         b'<link rel="mask-icon" href="/mask.svg"><link rel="apple-touch-icon" href="/apple.png">'
         b"<link href='/fav.ico' rel='shortcut icon'><link rel=stylesheet href=/x.css>"
@@ -331,3 +335,44 @@ def test_out_of_file_descriptors_fails_the_scan(monkeypatch):
     monkeypatch.setattr(asyncio, "open_connection", emfile)
     with pytest.raises(OSError):
         run(["127.0.0.1"], [80], FPS, rate=0)
+
+
+@pytest.mark.parametrize(
+    ("content_type", "head", "encoding"),
+    [
+        ("text/html; charset=ISO-8859-1", "", "cp1252"),
+        ('text/html; charset="iso-8859-15"', "", "iso-8859-15"),
+        ("text/html", '<meta charset="iso-8859-1">', "cp1252"),
+        ("text/html", '<meta http-equiv=Content-Type content="text/html; charset=windows-1252">', "cp1252"),
+        ("text/html", "", "cp1252"),  # declares nothing
+        ("text/html", "", "utf-8"),
+        ("text/html; charset=nonsense", "", "utf-8"),
+        ("text/html; charset=utf-16", "", "utf-16"),
+        # the header wins over the page
+        ("text/html; charset=utf-8", '<meta charset="iso-8859-1">', "utf-8"),
+    ],
+)
+def test_title_in_the_character_set_of_the_page(http_server, content_type, head, encoding):
+    body = f"<html><head>{head}<title>Übersicht Gerät</title>".encode(encoding)
+    port = http_server({"/": (200, {"content-type": content_type}, body)})
+    f = run(["127.0.0.1"], [port], [], rate=0).findings[0]
+    assert f.http.title == "Übersicht Gerät"
+
+
+def test_a_page_cut_in_the_middle_of_a_character_stays_utf8():
+    assert _decode("Gerät".encode()[:4], "text/html") == "Ger\ufffd"
+
+
+@pytest.mark.parametrize("charset", ["hex", "idna", "utf-7"])
+def test_odd_character_sets_give_text_a_database_can_store(charset):
+    _decode(b"<title>+2AA- \xff</title>", f"text/html; charset={charset}").encode()
+
+
+@pytest.mark.parametrize("version", ["TLSv1", "TLSv1_1"])
+@pytest.mark.filterwarnings("ignore:ssl.TLSVersion:DeprecationWarning")
+def test_devices_that_only_speak_old_tls_are_read(http_server, tls_context, version):
+    tls_context.set_ciphers("DEFAULT:@SECLEVEL=0")
+    tls_context.minimum_version = tls_context.maximum_version = ssl.TLSVersion[version]
+    port = http_server({"/": (200, {}, page("Old switch"))}, tls=tls_context)
+    f = run(["127.0.0.1"], [port], [], rate=0).findings[0]
+    assert f.scheme == "https" and f.http.title == "Old switch"

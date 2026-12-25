@@ -10,20 +10,24 @@
     {% elif a and a.status == "queued" %}
       <h1>{{ t("ScoutKeep is about to start …") }}</h1>
       <p>{{ t("The scanner picks up the round within a few seconds.") }}</p>
+    {% elif a and a.total and a.done >= a.total %}
+      <h1>{{ t("ScoutKeep is having a look …") }}</h1>
+      <p>{{ t("All {total} connections are tried, {found} ports are open. Now ScoutKeep reads their pages and asks unknown services what they are. With new services that can take a few minutes.", total=f.num(a.total), found=a.found) }}</p>
+      <div class="bar" role="progressbar" aria-label="{{ t('Progress') }}"><div style="width: 100%"></div></div>
     {% elif a %}
       <h1>{{ t("ScoutKeep is having a look …") }}</h1>
       <p>{{ t("{done} of {total} connections, {found} open ports so far. You can use ScoutKeep as usual meanwhile.", done=f.num(a.done), total=f.num(a.total), found=a.found) }}</p>
       <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ scan.percent }}" aria-label="{{ t('Progress') }}"><div style="width: {{ scan.percent }}%"></div></div>
     {% elif not scan.cfg.ranges %}
       <h1>{{ t("Where should ScoutKeep look?") }}</h1>
-      <p>{{ t("Add the server network below, then ScoutKeep goes round by itself.") }}</p>
+      <p>{{ t("Add the server network below, and what to skip there. Then start the first round.") }}</p>
     {% elif scan.last %}
       <h1>{{ t("All quiet in the network.") if scan.last.status == "done" else t("The last round did not finish.") }}</h1>
       <p>{{ t("Last round {when}, {secs}, {n} services found.", when=f.when(scan.last.started_at), secs=f.seconds(scan.last.started_at, scan.last.finished_at), n=scan.last.found) }}
         {% if scan.next %}{{ t("The next one starts at {time}.", time=f.time(scan.next)) }}{% endif %}</p>
     {% else %}
       <h1>{{ t("Ready for the first round.") }}</h1>
-      <p>{% if scan.next %}{{ t("It starts by itself at {time}, or right now with the button.", time=f.time(scan.next)) }}{% endif %}</p>
+      <p>{{ t("Is there anything to skip, e.g. the gateway or a printer? Enter it below first, then press the button.") }}{% if scan.interval > 0 %} {{ t("After that ScoutKeep goes round by itself.") }}{% endif %}</p>
     {% endif %}
   </div>
   {% if a %}

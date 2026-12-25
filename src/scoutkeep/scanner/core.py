@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import codecs
 import contextlib
 import errno
 import html
@@ -51,10 +52,11 @@ PROBE_GAP_SLOW = 10.0
 MAX_CONCURRENCY = 256  # stays well below the usual limit of 1024 open files
 USER_AGENT = "ScoutKeep (service discovery; self-hosted)"
 
-TITLE = re.compile(rb"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
+TITLE = re.compile(r"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
 LINK = re.compile(rb"<link\b[^>]*>", re.IGNORECASE)
 ATTR = re.compile(rb"""([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
-CHARSET = re.compile(r"charset=([\w-]+)", re.IGNORECASE)
+CHARSET = re.compile(r"""charset\s*=\s*["']?([\w:.-]+)""", re.IGNORECASE)
+META = re.compile(rb"<meta\b[^>]*>", re.IGNORECASE)
 
 
 @dataclass
@@ -140,20 +142,45 @@ async def tcp_check(host: str, port: int, timeout: float) -> TcpResult:
     return TcpResult(host, port, True, round(latency, 1))
 
 
+def _charset(raw: bytes, content_type: str) -> str | None:
+    """The declared character set: Content-Type first, then a <meta> at the start of the page."""
+    if m := CHARSET.search(content_type):
+        return m.group(1)
+    for tag in META.findall(raw[:4096]):
+        if m := CHARSET.search(tag.decode("ascii", "replace")):
+            return m.group(1)
+    return None
+
+
 def _decode(raw: bytes, content_type: str) -> str:
-    m = CHARSET.search(content_type)
-    enc = m.group(1) if m else "utf-8"
+    """The page as text, the way browsers read it: ISO-8859-1 means Windows-1252, and a page that
+    declares nothing and is not UTF-8 is Windows-1252, too."""
+    declared = _charset(raw, content_type)
     try:
-        return raw.decode(enc, errors="replace")
+        enc = codecs.lookup(declared).name if declared else None
     except LookupError:
-        return raw.decode("utf-8", errors="replace")
+        enc = None
+    if enc in ("iso8859-1", "ascii"):
+        enc = "cp1252"
+    if enc is None:
+        try:  # not final: the page may be cut off at BODY_LIMIT in the middle of a character
+            codecs.getincrementaldecoder("utf-8")().decode(raw)
+            enc = "utf-8"
+        except UnicodeDecodeError:
+            enc = "cp1252"
+    try:
+        text = raw.decode(enc, errors="replace")
+    except (LookupError, ValueError):  # a codec that is no character set, e.g. "hex"
+        text = raw.decode("utf-8", errors="replace")
+    # half a surrogate pair (possible with UTF-7) cannot be stored in any database
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
-def extract_title(raw: bytes) -> str | None:
-    m = TITLE.search(raw)
+def extract_title(page: str) -> str | None:
+    m = TITLE.search(page)
     if not m:
         return None
-    text = html.unescape(m.group(1).decode("utf-8", errors="replace"))
+    text = html.unescape(m.group(1))
     text = " ".join(text.split())
     return text[:255] or None
 
@@ -204,7 +231,9 @@ def _client(timeout: float) -> httpx.AsyncClient:
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
-    ctx.set_ciphers("DEFAULT:@SECLEVEL=0")  # old appliances (switches, iLO) still speak old TLS
+    # old appliances (switches, iLO) still speak TLS 1.0 or 1.1 only
+    ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+    ctx.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
     return httpx.AsyncClient(
         verify=ctx,
         trust_env=False,
@@ -260,13 +289,14 @@ async def fetch_http(client: httpx.AsyncClient, host: str, port: int) -> HttpInf
             except (httpx.HTTPError, ssl.SSLError, OSError):
                 break
         headers = {k.lower(): v for k, v in resp.headers.items()}
+        page = _decode(raw, headers.get("content-type", ""))
         info = HttpInfo(
             scheme=scheme,
             url=str(resp.url),
             status=resp.status_code,
-            title=extract_title(raw),
+            title=extract_title(page),
             headers=headers,
-            body=_decode(raw, headers.get("content-type", "")),
+            body=page,
             redirect=first_redirect,
         )
         with contextlib.suppress(TimeoutError):
@@ -331,7 +361,7 @@ async def probe(
             continue
         headers = {k.lower(): v for k, v in resp.headers.items()}
         body = _decode(raw, headers.get("content-type", ""))
-        if rule.matches(extract_title(raw), headers, body, resp.status_code):
+        if rule.matches(extract_title(body), headers, body, resp.status_code):
             return (fp, rule.reason()), True
     return None, True
 

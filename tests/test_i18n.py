@@ -35,3 +35,13 @@ def test_scanner_messages_shown_in_the_ui_have_german():
     texts = set(re.findall(r'RangeError\(\s*"(.+?)"', src))
     assert texts, "no texts found, pattern broken?"
     assert sorted(texts - DE.keys()) == []
+
+
+def test_reasons_of_a_failed_scan_have_german():
+    """The history shows them (scans.html)."""
+    src = (WEB.parent / "discovery.py").read_text()
+    texts = set(re.findall(r'NoRange\(\s*"(.+?)"', src)) | set(
+        re.findall(r'"failed", utcnow\(\), "(.+?)"', src)
+    )
+    assert len(texts) == 3, "pattern broken?"
+    assert sorted(texts - DE.keys()) == []

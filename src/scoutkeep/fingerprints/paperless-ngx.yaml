@@ -4,5 +4,5 @@ icon: paperless-ngx
 category: Documents
 ports: [8000]
 match:
-  - title: "Paperless-ngx"
+  - title: '(?:^|[-–—|·:»]\s)Paperless-ngx'
   - body: '<pngx-root|<meta name="author" content="The Paperless-ngx Team"'

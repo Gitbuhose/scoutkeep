@@ -12,9 +12,11 @@ import base64
 import getpass
 import hashlib
 import hmac
+import math
 import secrets
 import sys
 import time
+from collections.abc import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -74,6 +76,40 @@ def authenticate(s: Session, name: str, password: str) -> AdminUser | None:
     return user if check_password(password, user.password_hash) else None
 
 
+class Throttle:
+    """Against guessing the password: after FREE wrong attempts in a row from one address, it has to wait
+    longer after each further one (2, 4, 8 ... at most MAX_WAIT seconds). An attempt counts from its
+    start, so many at the same time gain nothing. Kept in memory: a restart forgets it."""
+
+    FREE = 5
+    MAX_WAIT = 60.0
+    FORGET = 15 * 60.0  # without an attempt for this long, the address starts afresh
+    PRUNE_AT = 1000  # addresses in memory before old ones are cleared out
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self.clock = clock
+        self.seen: dict[str, tuple[int, float, float]] = {}  # address -> attempts, last one, wait until
+
+    def start(self, address: str) -> int:
+        """Call before checking a password. 0: go ahead; otherwise the seconds to wait, and the
+        password must not be checked (that attempt does not count)."""
+        now = self.clock()
+        count, last, until = self.seen.get(address, (0, now, now))
+        if now < until:
+            return math.ceil(until - now)
+        if now - last > self.FORGET:
+            count = 0
+        count += 1
+        wait = min(self.MAX_WAIT, 2.0 ** (count - self.FREE + 1)) if count >= self.FREE else 0.0
+        if len(self.seen) >= self.PRUNE_AT:
+            self.seen = {a: v for a, v in self.seen.items() if now - v[1] <= self.FORGET}
+        self.seen[address] = (count, now, now + wait)
+        return 0
+
+    def success(self, address: str) -> None:
+        self.seen.pop(address, None)
+
+
 def _sign(key: str, payload: str) -> str:
     return hmac.new(key.encode(), payload.encode(), hashlib.sha256).hexdigest()
 
@@ -91,7 +127,8 @@ def read_cookie(s: Session, value: str | None, now: float | None = None) -> Admi
         return None
     try:
         uid, expires, pw, sig = value.split(".")
-        if not hmac.compare_digest(sig, _sign(secret_key(s), f"{uid}.{expires}.{pw}")):
+        # as bytes: compare_digest refuses text with other characters than ASCII
+        if not hmac.compare_digest(sig.encode(), _sign(secret_key(s), f"{uid}.{expires}.{pw}").encode()):
             return None
         if int(expires) < (now or time.time()):
             return None

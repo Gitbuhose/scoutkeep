@@ -43,3 +43,29 @@ def test_authenticate():
         assert auth.authenticate(s, "admin", "secret-password")
         assert auth.authenticate(s, "admin", "wrong") is None
         assert auth.authenticate(s, "nobody", "secret-password") is None
+
+
+@pytest.mark.parametrize("value", ["1.2.3.ü", "ü.2.3.4", "1.²." + "3.4", "...", "1.2.3.4.5"])
+def test_odd_cookies_are_just_not_logged_in(value):
+    with db.session() as s, s.begin():
+        auth.set_password(s, "secret-password")
+        assert auth.read_cookie(s, value) is None
+
+
+def test_throttle():
+    now = [1000.0]
+    t = auth.Throttle(clock=lambda: now[0])
+    # started at the same time, before any result is known: only the free ones get through
+    assert [t.start("a") for _ in range(8)] == [0, 0, 0, 0, 0, 2, 2, 2]
+    assert t.start("b") == 0  # another address is not affected
+    waits = []
+    for _ in range(7):
+        now[0] += t.start("a")
+        assert t.start("a") == 0
+        waits.append(t.start("a"))
+    assert waits == [4, 8, 16, 32, 60, 60, 60]
+    now[0] += 60
+    t.success("a")
+    assert [t.start("a") for _ in range(5)] == [0] * 5
+    now[0] += t.FORGET + 1
+    assert [t.start("a") for _ in range(5)] == [0] * 5  # starts afresh

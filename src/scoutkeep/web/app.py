@@ -25,11 +25,13 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 
 from .. import __version__, auth, db, discovery
-from ..config import get_settings
+from ..config import THEMES, get_settings
 from ..models import AdminUser, Category, ScanRun, Service, Tile, WorkerHeartbeat, utcnow
 from ..scanner import fingerprints as fpmod
 from ..scanner.core import MAX_CONCURRENCY, host_key
@@ -45,7 +47,6 @@ templates = Jinja2Templates(directory=HERE / "templates")
 WORKER_STALE = timedelta(seconds=60)
 STATES = ("new", "later", "ignored")
 ICON_KINDS = ("lib", "favicon", "letter")
-THEMES = ("warm", "leitstand")
 # The live stream of a page: what counts as a change differs, see state_token.
 SCOPES = {"dashboard.html": "dashboard", "scans.html": "scans", "map.html": "map"}
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
@@ -242,7 +243,7 @@ def scan_view(s: Session, f: Fmt) -> dict:
     nxt = None
     if cfg.ranges and interval > 0:
         start = discovery.last_scheduled_start(s)
-        nxt = (start + timedelta(seconds=interval)) if start else utcnow()
+        nxt = (start + timedelta(seconds=interval)) if start else None  # the first one is started by hand
     percent = 0
     if active and active.total:
         percent = min(100, round(active.done * 100 / active.total))
@@ -349,8 +350,9 @@ def map_data(s: Session, f: Fmt, wanted: str | None) -> dict:
         count = sum(1 for n in on_map if n >> 8 == net)
         tabs.append({"net": net, "id": base, "spec": f"{base}/24", "hosts": count})
     chosen = next((x for x in tabs if x["id"] == wanted), None)
-    if chosen is None:  # the first network where something was found
-        chosen = next((x for x in tabs if x["hosts"]), tabs[0] if tabs else None)
+    if chosen is None:  # the first network where something was found, if possible one that is scanned
+        scanned = {n >> 8 for n in ranges}
+        chosen = min(tabs, key=lambda x: (not x["hosts"], x["net"] not in scanned), default=None)
     cells, counts, looked = [], {}, []
     if chosen:
         first = chosen["net"] << 8
@@ -454,13 +456,17 @@ def state_token(s: Session, scope: str = "dashboard", latency: bool = False) -> 
     theme Leitstand, which shows them (latency=True)."""
     new = s.scalar(select(func.count()).select_from(Service).where(Service.state == "new"))
     tiles = s.execute(
-        select(Tile.id, Tile.online, Tile.category_id, Tile.position, Tile.name, Tile.url, Tile.public_url)
-    ).all()
+        select(
+            Tile.id, Tile.online, Tile.category_id, Tile.position, Tile.name, Tile.url, Tile.public_url,
+            Tile.icon_kind, Tile.icon_ref,
+        ).order_by(Tile.id)
+    ).all()  # fmt: skip
+    cats = s.execute(select(Category.id, Category.name, Category.position).order_by(Category.id)).all()
     run = discovery.active_run(s)
     last = s.scalar(select(func.max(ScanRun.id)).where(ScanRun.kind == "full"))
     w = worker_status()["running"]
     scan = run and (run.id, run.status, run.done if scope == "scans" else None)
-    raw = repr((new, sorted(tiles), scan, last, w))
+    raw = repr((new, tiles, cats, scan, last, w))
     if scope == "map":
         services = s.execute(select(Service.id, Service.state, Service.fingerprint, Service.title)).all()
         cfg, before = load_scan(s), load_scanned(s)
@@ -491,6 +497,17 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         if request.headers.get("hx-request"):  # htmx would load the target into the part
             return Response(headers={"hx-redirect": exc.url})
         return RedirectResponse(exc.url, status_code=303)
+
+    @app.exception_handler(IntegrityError)
+    @app.exception_handler(StaleDataError)
+    def _conflict(request: Request, exc: Exception) -> Response:
+        """A scan removed the suggestion, or another tab accepted it, while this request was changing it."""
+        service_id = request.path_params.get("service_id")
+        if service_id is None:
+            raise exc
+        with db.session() as s:
+            gone = s.get(Service, service_id) is None
+        return suggestion_gone(request) if gone else back("/discovered")
 
     @app.middleware("http")
     async def same_origin(request: Request, call_next):
@@ -604,6 +621,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             "tab": tab,
             "new_count": len(news),
             "has_ranges": discovery.has_ranges(s),
+            "scanned": discovery.last_scheduled_start(s) is not None,
             # the radar panel beside the tiles
             "scan": scan_view(s, f) if theme_of(request) == "leitstand" and not editing else None,
             "blip": blip,
@@ -612,7 +630,10 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     @app.get("/", response_class=HTMLResponse)
     def dashboard(request: Request) -> HTMLResponse:
         with db.session() as s:
-            return render(request, "dashboard.html", s, **dashboard_context(request, s))
+            ctx = dashboard_context(request, s)
+            # what a toast says about a service is the admin's business
+            toast = toast_args(request, s) if ctx["user"] else {}
+            return render(request, "dashboard.html", s, **ctx, **toast)
 
     @app.get("/part/dashboard", response_class=HTMLResponse)
     def dashboard_part(request: Request) -> HTMLResponse:
@@ -799,7 +820,14 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             )
 
     @app.post("/discovered/{service_id:int}/state")
-    def set_state(request: Request, service_id: int, state: str = Form(...), tab: str = Form("new")):
+    def set_state(
+        request: Request,
+        service_id: int,
+        state: str = Form(...),
+        tab: str = Form("new"),
+        origin: str = Form(""),
+    ):
+        """origin="dashboard": the button is on the dashboard, so that is where it leads back to."""
         if state not in STATES:
             return Response(status_code=400)
         with db.session() as s, s.begin():
@@ -817,9 +845,10 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             toast = {"later": "later", "ignored": "ignored", "new": "restored"}[state]
             if prev == "accepted":
                 toast = "undone"
+            home = origin == "dashboard"
             return back(
-                "/discovered",
-                tab=tab if tab in STATES else "new",
+                "/" if home else "/discovered",
+                tab=None if home else (tab if tab in STATES else "new"),
                 toast=toast,
                 svc=svc.id,
                 prev=prev if prev in STATES and prev != state else None,
@@ -850,6 +879,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         undo = None
         if sid and sid.isdigit() and prev in STATES:
             undo = {"action": f"/discovered/{sid}/state", "state": prev}
+            if request.url.path == "/":
+                undo["origin"] = "dashboard"
         return {"toast": texts.get(key), "undo": undo, "error": request.query_params.get("error")}
 
     # --- tiles --------------------------------------------------------------------------------
@@ -857,6 +888,29 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     def drop_empty(s: Session, cat: Category | None) -> None:
         if cat is not None and not s.scalars(select(Tile.id).where(Tile.category_id == cat.id)).first():
             s.delete(cat)
+
+    def link_service(s: Session, tile: Tile) -> None:
+        """An address the scanner already knows: link its service, so the suggestion goes away."""
+        target = discovery.url_target(tile.url)
+        if target is None:
+            return
+        svc = s.scalars(select(Service).where(Service.host == target[0], Service.port == target[1])).first()
+        if svc is not None and svc.tile is None:
+            tile.service, svc.state, svc.state_changed_at = svc, "accepted", utcnow()
+
+    def move_tile(s: Session, tile: Tile, url: str) -> None:
+        """A new address for a tile. If host or port change, the status check and the map have to follow:
+        the service at the old address goes back to "Later", as when a tile is deleted."""
+        moved = discovery.url_target(url) != discovery.url_target(tile.url)
+        tile.url = url
+        if not moved:
+            return
+        old, tile.service = tile.service, None
+        if old is not None:
+            old.state, old.state_changed_at = "later", utcnow()
+        tile.online = tile.latency_ms = tile.checked_at = tile.last_seen = None
+        s.flush()
+        link_service(s, tile)
 
     @app.get("/tiles/new", response_class=HTMLResponse)
     def tile_new(request: Request) -> HTMLResponse:
@@ -908,14 +962,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             )
             s.add(tile)
             s.flush()
-            # an address the scanner already knows: link it, so the suggestion goes away
-            target = discovery.tile_target(tile)
-            if target:
-                svc = s.scalars(
-                    select(Service).where(Service.host == target[0], Service.port == target[1])
-                ).first()
-                if svc is not None and svc.tile is None:
-                    tile.service, svc.state, svc.state_changed_at = svc, "accepted", utcnow()
+            link_service(s, tile)
         return back("/?edit=1")
 
     @app.get("/tiles/{tile_id:int}/edit", response_class=HTMLResponse)
@@ -963,10 +1010,11 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 public = clean_public_url(public_url)
             except ValueError as e:
                 return back(f"/tiles/{tile_id}/edit", error=str(e))
+            move_tile(s, tile, url)
             if icon_kind == "favicon" and not (tile.service and tile.service.favicon_type):
                 icon_kind = "letter"
             old_cat = tile.category
-            tile.name, tile.url, tile.icon_kind, tile.icon_ref = name, url, icon_kind, ref
+            tile.name, tile.icon_kind, tile.icon_ref = name, icon_kind, ref
             tile.public_url = public
             cat = get_category(s, category)
             if cat.id != old_cat.id:
@@ -1105,15 +1153,19 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             if index >= len(cfg.ranges) or cfg.ranges[index].spec != old:
                 raise ValueError("The ranges have changed in the meantime. Please try again.")
             got = clean_spec(spec)
-            cfg.ranges[index] = ScanRange(name=" ".join(name.split())[:64] or got, spec=got)
+            label = " ".join(name.split())[:64]
+            if label == old[:64]:  # a range without a name of its own shows its addresses instead
+                label = ""
+            cfg.ranges[index] = ScanRange(name=label or got, spec=got)
 
         return edit_scan(request, change)
 
     @app.post("/scans/ranges/{index:int}/delete")
-    def range_delete(request: Request, index: int):
+    def range_delete(request: Request, index: int, old: str = Form("")):
         def change(cfg):
-            if 0 <= index < len(cfg.ranges):
-                del cfg.ranges[index]
+            if index >= len(cfg.ranges) or cfg.ranges[index].spec != old:  # see range_update
+                raise ValueError("The ranges have changed in the meantime. Please try again.")
+            del cfg.ranges[index]
 
         return edit_scan(request, change)
 
@@ -1125,10 +1177,11 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         return edit_scan(request, change)
 
     @app.post("/scans/exclusions/{index:int}/delete")
-    def exclusion_delete(request: Request, index: int):
+    def exclusion_delete(request: Request, index: int, old: str = Form("")):
         def change(cfg):
-            if 0 <= index < len(cfg.exclusions):
-                del cfg.exclusions[index]
+            if index >= len(cfg.exclusions) or cfg.exclusions[index].address != old:
+                raise ValueError("The ranges have changed in the meantime. Please try again.")
+            del cfg.exclusions[index]
 
         return edit_scan(request, change)
 
@@ -1167,6 +1220,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 raise Redirect("/setup")
             return render(request, "login.html", s, next=safe_next(next), error=None)
 
+    throttle = auth.Throttle()
+
     @app.post("/login")
     async def login(
         request: Request, name: str = Form("admin"), password: str = Form(""), next: str = Form("/")
@@ -1176,11 +1231,18 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 user = auth.authenticate(s, name.strip(), password)
                 return auth.make_cookie(s, user) if user else None
 
+        address = request.client.host if request.client else ""
+        if wait := throttle.start(address):
+            with db.session() as s:
+                page = render(request, "login.html", s, next=safe_next(next), error="wait", wait=wait)
+            page.status_code, page.headers["retry-after"] = 429, str(wait)
+            return page
         cookie = await run_in_threadpool(check)
         if cookie is None:
             await asyncio.sleep(1)  # slows down guessing
             with db.session() as s:
                 return render(request, "login.html", s, next=safe_next(next), error="wrong")
+        throttle.success(address)
         resp = RedirectResponse(safe_next(next), status_code=303)
         resp.set_cookie(
             auth.COOKIE,

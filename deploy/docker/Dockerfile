@@ -9,10 +9,14 @@ RUN groupadd --system --gid 10001 scoutkeep \
  && install -d -o scoutkeep -g scoutkeep /var/lib/scoutkeep
 
 WORKDIR /opt/scoutkeep
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml uv.lock README.md LICENSE ./
+COPY deploy/constraints.py ./deploy/
 COPY src ./src
 ARG EXTRAS=mysql
-RUN pip install --no-cache-dir ".[${EXTRAS}]"
+# the versions of uv.lock, the ones the tests ran with
+RUN python deploy/constraints.py > /tmp/constraints.txt \
+ && pip install --no-cache-dir --constraint /tmp/constraints.txt ".[${EXTRAS}]" \
+ && rm /tmp/constraints.txt
 
 USER scoutkeep
 VOLUME /var/lib/scoutkeep

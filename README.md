@@ -6,8 +6,7 @@ ScoutKeep is a self-hosted dashboard that finds the services in your server netw
 offers them as tiles and shows whether they are reachable. No more maintaining tiles by hand.
 
 > **Status:** first usable version (0.1). It scans, suggests, shows the dashboard and checks the
-> tiles. Not yet: the network map view, the ProxyKeep and Wiki.js
-> links. The plan is in [`docs/steckbrief.md`](docs/steckbrief.md) (German).
+> tiles. Not yet: the ProxyKeep and Wiki.js links. The plan is in [`docs/steckbrief.md`](docs/steckbrief.md) (German).
 
 ## What it does
 
@@ -26,7 +25,8 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
   7 days or when the page changed.
 - **Suggestions instead of automatism:** new finds land under *Newly discovered*: accept (name,
   category, address, icon), later, or never again. Tiles can be added by hand, too. Open suggestions
-  at addresses that are no longer scanned go away with the next scan.
+  at addresses that are no longer scanned go away with the next scan, those that have not answered for
+  7 days, too. If the service comes back, it is suggested again.
 - **Dashboard:** tiles by category, with a tab per category, drag and drop, online status per tile,
   gone services turn grey with "asleep for 3 days", an optional subdomain per tile (a click opens it
   instead of the IP address; the status check stays with the IP address), Ctrl+K search, light and
@@ -44,9 +44,11 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
 
 ## First steps
 
-1. Open the UI (port 8080) and set the admin password.
+1. Open the UI (port 8080) and set the admin password, right after the start: until then anybody who
+   reaches the port can set it.
 2. Under *Scans*, add the server network (for example `192.0.2.0/24`) and the addresses to skip.
-3. Press *Look now*. Found services show up under *Newly discovered*.
+3. Press *Look now*: ScoutKeep never starts the first scan by itself, the later ones follow the interval.
+   Found services show up under *Newly discovered*.
 
 Forgot the password? `scoutkeep-admin set-password` (Docker:
 `docker compose exec web scoutkeep-admin set-password`, LXC:
@@ -137,7 +139,8 @@ all optional, see [`config.env.example`](deploy/config/config.env.example):
 
 Scan ranges, exclusions, ports, parallelism and rate limit are set in the UI under *Scans*.
 
-- MySQL/MariaDB: create the database with `CHARACTER SET utf8mb4`, page titles can hold any character.
+- MySQL/MariaDB: ScoutKeep keeps its tables in `utf8mb4` whatever the character set of the database,
+  because page titles can hold any character.
 - Behind a reverse proxy: pass the `Host` header through or set `X-Forwarded-Host`; forms from
   another origin are refused.
 
@@ -146,6 +149,9 @@ Library icons come from [homarr-labs/dashboard-icons](https://github.com/homarr-
 `/var/lib/scoutkeep/icons`; without internet access the tile shows the favicon or letters.
 
 ## Development
+
+The Docker image and `install.sh` install the versions pinned in `uv.lock` (`deploy/constraints.py`
+hands them to pip), so a newer dependency only arrives with a new `uv.lock`.
 
 ```sh
 uv sync
@@ -170,8 +176,7 @@ ScoutKeep ist ein selbst gehostetes Dashboard, das die Dienste im Server-Netz se
 Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr von Hand gepflegt werden.
 
 > **Stand:** erste brauchbare Version (0.1). Sie scannt, schlägt vor, zeigt das Dashboard und prüft
-> die Kacheln. Noch nicht dabei: die Netzkarte, die Anbindung an
-> ProxyKeep und Wiki.js. Der Plan steht im [Steckbrief](docs/steckbrief.md).
+> die Kacheln. Noch nicht dabei: die Anbindung an ProxyKeep und Wiki.js. Der Plan steht im [Steckbrief](docs/steckbrief.md).
 
 ### Was es kann
 
@@ -187,7 +192,8 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
   erst nach 7 Tagen oder geänderter Seite erneut.
 - **Vorschläge statt Automatik:** Neues landet unter *Neu entdeckt*: übernehmen (Name, Kategorie,
   Adresse, Icon), später oder nie wieder. Kacheln lassen sich auch von Hand anlegen. Offene
-  Vorschläge an Adressen, die nicht mehr durchsucht werden, verschwinden mit dem nächsten Scan.
+  Vorschläge an Adressen, die nicht mehr durchsucht werden, verschwinden mit dem nächsten Scan, ebenso
+  solche, die 7 Tage nicht geantwortet haben. Kommt der Dienst wieder, wird er neu vorgeschlagen.
 - **Dashboard:** Kacheln nach Kategorien, mit einem Tab je Kategorie, Drag & Drop, Online-Status je
   Kachel, verschwundene Dienste grau mit „schläft seit 3 Tagen“, je Kachel optional eine Subdomain
   (ein Klick öffnet sie statt der IP-Adresse, der Status-Check bleibt bei der IP-Adresse), Suche mit
@@ -205,10 +211,12 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
 
 ### Erste Schritte
 
-1. Oberfläche öffnen (Port 8080) und das Admin-Passwort festlegen.
+1. Oberfläche öffnen (Port 8080) und das Admin-Passwort festlegen, am besten gleich nach dem Start: Bis
+   dahin kann es jeder setzen, der den Port erreicht.
 2. Unter *Scans* das Server-Netz eintragen (z. B. `192.0.2.0/24`) und Adressen, die ausgelassen
    werden sollen.
-3. *Jetzt nachsehen* drücken. Gefundene Dienste erscheinen unter *Neu entdeckt*.
+3. *Jetzt nachsehen* drücken: Den ersten Scan startet ScoutKeep nie von selbst, die späteren folgen dem
+   Intervall. Gefundene Dienste erscheinen unter *Neu entdeckt*.
 
 Passwort vergessen: `scoutkeep-admin set-password` (Docker:
 `docker compose exec web scoutkeep-admin set-password`). Der Scanner läuft auch allein auf der

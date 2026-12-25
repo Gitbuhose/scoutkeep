@@ -10,7 +10,7 @@
     {% for r in scan.cfg.ranges %}
     <div class="range">
       <span><strong>{{ r.name }}</strong><br><small>{{ r.spec }}</small></span>
-      <form class="inline" method="post" action="/scans/ranges/{{ loop.index0 }}/delete"><button class="link-btn" type="submit">{{ t("Remove") }}</button></form>
+      <form class="inline" method="post" action="/scans/ranges/{{ loop.index0 }}/delete"><input type="hidden" name="old" value="{{ r.spec }}"><button class="link-btn" type="submit">{{ t("Remove") }}</button></form>
       <details>
         <summary class="link-btn">{{ t("Edit") }}</summary>
         <form class="row-form" method="post" action="/scans/ranges/{{ loop.index0 }}">
@@ -37,7 +37,7 @@
     <div>
       {% for e in scan.cfg.exclusions %}
       <span class="tag">{{ e.address }}{% if e.note %} {{ e.note }}{% endif %}
-        <form class="inline" method="post" action="/scans/exclusions/{{ loop.index0 }}/delete"><button type="submit" aria-label="{{ t('Remove') }} {{ e.address }}">×</button></form>
+        <form class="inline" method="post" action="/scans/exclusions/{{ loop.index0 }}/delete"><input type="hidden" name="old" value="{{ e.address }}"><button type="submit" aria-label="{{ t('Remove') }} {{ e.address }}">×</button></form>
       </span>
       {% endfor %}
     </div>
@@ -90,7 +90,7 @@
           <td>
             {% if r.status == "done" %}<span class="good">{{ t("all good") }}</span>
             {% elif r.status == "cancelled" %}<span class="muted">{{ t("stopped") }}</span>
-            {% elif r.status == "failed" %}<span class="badtext" title="{{ r.error or '' }}">{{ t("failed: {error}", error=r.error or "?") }}</span>
+            {% elif r.status == "failed" %}<span class="badtext" title="{{ t(r.error or '') }}">{{ t("failed: {error}", error=t(r.error or "?")) }}</span>
             {% elif r.status == "queued" %}<span class="muted">{{ t("waiting") }}</span>
             {% else %}<span class="muted">{{ t("running") }}</span>{% endif %}
           </td>

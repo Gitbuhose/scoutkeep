@@ -317,8 +317,9 @@ def test_schedule(monkeypatch):
     now = utcnow()
     assert worker.next_job(now, 3600) is None  # no range: nothing to do
     configure(ranges=[ScanRange("net", "192.0.2.0/30")])
-    first = worker.next_job(now, 3600)
-    assert first is not None
+    assert worker.next_job(now, 3600) is None  # the first scan is started by hand (time for exclusions)
+    with db.session() as s, s.begin():
+        first = discovery.request_scan(s).id
     assert worker.next_job(now, 3600) == first  # still queued
     with db.session() as s, s.begin():
         s.get(ScanRun, first).status = "done"
@@ -368,3 +369,55 @@ def test_cancel_and_start_do_not_overwrite_each_other():
         discovery.cancel_scan(s)  # cancelled while still queued
     run = discovery.run_full(run_id)  # the worker picks it up a moment too late
     assert run.status == "cancelled" and run.done == 0
+
+
+def test_open_suggestions_not_seen_for_a_week_go_away():
+    now = utcnow()
+    old, recent = now - timedelta(days=8), now - timedelta(days=6)
+    with db.session() as s, s.begin():
+        for port, state, seen in [
+            (1, "new", old),
+            (2, "new", recent),
+            (3, "later", old),
+            (4, "ignored", old),
+            (5, "accepted", old),
+            (6, "new", old),  # answers again in this scan
+        ]:
+            s.add(Service(host="192.0.2.10", port=port, state=state, last_seen=seen))
+        run = discovery.request_scan(s)
+        run_id = run.id
+    cfg = ScanSettings(ranges=[ScanRange("net", "192.0.2.0/24")])
+    configure(ranges=cfg.ranges)
+    hosts = {"192.0.2.10"}
+    # a cancelled scan says nothing about what is gone
+    discovery._finish(run_id, ScanResult(cancelled=True), None, hosts, cfg)
+    with db.session() as s:
+        assert set(s.scalars(select(Service.port))) == {1, 2, 3, 4, 5, 6}
+    discovery._finish(run_id, ScanResult(findings=[web("192.0.2.10", 6)]), None, hosts, cfg)
+    with db.session() as s:
+        assert set(s.scalars(select(Service.port))) == {2, 3, 4, 5, 6}
+
+
+def test_status_check_does_not_write_to_a_tile_edited_meanwhile(monkeypatch):
+    with db.session() as s, s.begin():
+        cat = Category(name="Tools", position=1)
+        s.add(Tile(id=1, name="Mine", url="http://192.0.2.20/", category=cat, position=1))
+
+    async def edited(targets, timeout):
+        from scoutkeep.scanner.core import TcpResult
+
+        with db.session() as s, s.begin():
+            s.get(Tile, 1).url = "http://192.0.2.21/"
+        return [TcpResult(h, p, True, 1.0) for h, p in targets]
+
+    monkeypatch.setattr(discovery, "check_many", edited)
+    discovery.status_check()
+    with db.session() as s:
+        assert s.get(Tile, 1).online is None  # the answer came from the old address
+
+
+def test_a_title_with_any_character_is_stored():
+    with db.session() as s, s.begin():
+        discovery.record(s, ScanResult(findings=[web("192.0.2.10", 80, "Home 🏠")]))
+    with db.session() as s:
+        assert s.scalars(select(Service)).one().title == "Home 🏠"

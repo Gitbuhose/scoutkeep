@@ -7,6 +7,7 @@ compose.yaml. The app itself knows nothing about either way of running.
 
 from __future__ import annotations
 
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -15,6 +16,9 @@ from typing import Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+log = logging.getLogger(__name__)
+
+THEMES = ("warm", "leitstand")
 DEFAULT_CONFIG = "/etc/scoutkeep/config.env"
 
 
@@ -54,7 +58,10 @@ class Settings(BaseSettings):
     @field_validator("theme", mode="before")
     @classmethod
     def _theme(cls, v: object) -> object:
-        return (v.strip().lower() or "warm") if isinstance(v, str) else v
+        v = v.strip().lower() if isinstance(v, str) else v
+        if v and v not in THEMES:  # a typo in the look must not stop the scanner
+            log.warning("SCOUTKEEP_THEME=%s is not known (%s), using warm", v, ", ".join(THEMES))
+        return v if v in THEMES else "warm"
 
     @property
     def db_url(self) -> str:

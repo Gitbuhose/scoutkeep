@@ -37,7 +37,11 @@ install -d -m 750 -o root -g scoutkeep "$CONF"
 "$APP/.venv/bin/pip" install --quiet --upgrade pip
 TARGET="$APP"
 grep -Eq '^SCOUTKEEP_DATABASE_URL=["'\'']?mysql' "$CONF/config.env" && TARGET="$APP[mysql]"
-"$APP/.venv/bin/pip" install --quiet --upgrade --upgrade-strategy eager "$TARGET"
+# the versions of uv.lock, the ones the tests ran with
+CONSTRAINTS=$(mktemp)
+trap 'rm -f "$CONSTRAINTS"' EXIT
+python3 "$APP/deploy/constraints.py" > "$CONSTRAINTS"
+"$APP/.venv/bin/pip" install --quiet --upgrade --upgrade-strategy eager --constraint "$CONSTRAINTS" "$TARGET"
 
 # 4. Database schema, as the service user (the app reads config.env itself)
 runuser -u scoutkeep -- "$APP/.venv/bin/scoutkeep-migrate"

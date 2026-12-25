@@ -9,7 +9,7 @@
     <span class="how">{{ t("recognised") if n.known else t("unknown") }}</span>
     <a class="btn small warm" id="contact-{{ n.id }}" href="/discovered?accept={{ n.id }}" aria-label="{{ t('Accept') }}: {{ n.name }}">{{ t("Accept") }}</a>
     <form class="inline" method="post" action="/discovered/{{ n.id }}/state">
-      <input type="hidden" name="state" value="ignored">
+      <input type="hidden" name="state" value="ignored"><input type="hidden" name="origin" value="dashboard">
       <button class="btn small ghost" id="ignore-{{ n.id }}" type="submit" aria-label="{{ t('Ignore') }}: {{ n.name }}">{{ t("Ignore") }}</button>
     </form>
   </div>
