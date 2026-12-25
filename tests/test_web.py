@@ -884,12 +884,12 @@ def test_map_says_when_a_range_was_not_scanned_yet(admin):
     assert got[100] == ("out", "192.0.2.100 · not scanned")
 
 
-def test_map_before_and_after_scans_that_did_not_store_their_ranges(admin):
+def test_map_claims_nothing_after_scans_that_did_not_store_their_ranges(admin):
+    """After an update from an older version nobody knows which addresses the last scan tried."""
     set_ranges("192.0.2.0/24", scanned=False)
-    assert cells(admin.get("/map").text)[5][1] == "192.0.2.5 · not scanned yet"
     with db.session() as s, s.begin():
         s.add(ScanRun(kind="full", status="done", started_at=datetime(2026, 1, 1)))
-    assert cells(admin.get("/map").text)[5][1] == "192.0.2.5 · nothing found"
+    assert cells(admin.get("/map").text)[5][1] == "192.0.2.5 · not scanned yet"
 
 
 def test_map_cards(admin):
@@ -969,3 +969,41 @@ def test_map_in_german_and_in_the_other_look(admin):
     set_ranges("192.0.2.1-71")
     page = admin.get("/map?lang=de&theme=leitstand").text
     assert "Netzkarte" in page and "nicht gescannt" in page and "leitstand.css" in page
+
+
+def test_map_in_words_for_screen_readers(admin):
+    set_ranges("192.0.2.1-71", skip=(("192.0.2.1", "Gateway"),))
+    add_tile("Wiki", "http://192.0.2.10/")
+    words = re.search(r'<p class="visually-hidden">(.*?)</p>', admin.get("/map").text, re.DOTALL).group(1)
+    assert " ".join(words.split()) == (
+        "192.0.2.0: not scanned; 192.0.2.1: skipped (Gateway); 192.0.2.2-9: nothing found; "
+        "192.0.2.11-71: nothing found; 192.0.2.72-255: not scanned"
+    )
+
+
+def test_map_leaves_out_start_pages_that_only_redirect(admin):
+    """Like the lists under Newly discovered, whatever the state."""
+    set_ranges("192.0.2.0/24")
+    add_service(port=443, scheme="https", state="later", title="Real")
+    add_service(port=80, state="later", title="Jump", redirect="https://192.0.2.10/")
+    page = admin.get("/map").text
+    assert "Real" in page and "Jump" not in page
+
+
+@pytest.mark.parametrize("scope", ["map", "scans"])
+def test_live_streams_of_admin_pages_need_login(admin, scope):
+    with client(events_limit=1) as c:
+        assert c.get("/events").status_code == 200
+        assert c.get(f"/events?scope={scope}").status_code == 403
+        c.cookies = admin.cookies
+        assert c.get(f"/events?scope={scope}").status_code == 200
+
+
+def test_refresh_after_logout_goes_to_the_login_page(admin):
+    """Not the login page inside the map, and after the login back to the whole page."""
+    headers = {"hx-request": "true", "hx-current-url": "http://testserver/map?net=192.0.2.0"}
+    with client() as c:
+        for part in ("/part/map", "/part/scan-status"):
+            r = c.get(part, headers=headers)
+            assert r.status_code == 200 and r.text == ""
+            assert r.headers["hx-redirect"] == "/login?next=/map%3Fnet%3D192.0.2.0"

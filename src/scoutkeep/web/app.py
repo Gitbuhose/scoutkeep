@@ -303,10 +303,9 @@ def map_data(s: Session, f: Fmt, wanted: str | None) -> dict:
     for e in cfg.exclusions:
         for n in _expanded([e.address]):
             skipped[n] = skipped.get(n) or e.note
+    tried: set[int] = set()  # stays empty after scans of an older version, which did not store their ranges
     if before is not None:
         tried = _expanded([r.spec for r in before.ranges]) - _expanded([e.address for e in before.exclusions])
-    else:  # finished scans of an older version did not store their ranges
-        tried = ranges if last is not None else set()
 
     # host -> its services; "tile" is what the dashboard shows, "service" a suggestion or a hidden one
     hosts: dict[str, list[dict]] = {}
@@ -320,10 +319,8 @@ def map_data(s: Session, f: Fmt, wanted: str | None) -> dict:
             host, port = discovery.tile_target(tile) or (urlsplit(tile.url).netloc, None)
             hosts.setdefault(host, []).append({"kind": "tile", "port": port, **tile_view(tile, i, f)})
     fps = fingerprints()
-    pending = {svc.id for svc in new_services(s)}
-    for i, svc in enumerate(s.scalars(select(Service).where(Service.state != "accepted"))):
-        if svc.state == "new" and svc.id not in pending:  # only redirects to another found service
-            continue
+    found = [svc for svc in new_services(s) if svc.state in STATES]
+    for i, svc in enumerate(found):
         view = service_view(svc, fps, f, i)
         if not view["known"]:  # the address is there already
             view["name"] = svc.title or (f.t("Web service") if svc.scheme else f.t("Service"))
@@ -375,7 +372,24 @@ def map_data(s: Session, f: Fmt, wanted: str | None) -> dict:
         "last": last,
         "has_ranges": bool(cfg.ranges),
         "active": discovery.active_run(s),
+        "new_count": sum(1 for svc in found if svc.state == "new"),
+        "words": map_words(cells),
     }
+
+
+def map_words(cells: list[dict]) -> str:
+    """The squares without services for screen readers, neighbours together: 192.0.2.2-9: nothing found."""
+    runs: list[list] = []
+    for c in cells:
+        if c["href"]:
+            continue
+        if runs and runs[-1][2] == c["text"] and runs[-1][1]["last"] == c["last"] - 1:
+            runs[-1][1] = c
+        else:
+            runs.append([c, c, c["text"]])
+    return "; ".join(
+        a["address"] + (f"-{b['last']}" if b is not a else "") + f": {text}" for a, b, text in runs
+    )
 
 
 def map_host(host: str, entries: list[dict], f: Fmt) -> dict:
@@ -427,6 +441,7 @@ def map_cell(n: int, host: dict | None, in_range: bool, was_tried: bool, skipped
         "last": n & 255,
         "state": state,
         "extra_new": bool(host and host["extra_new"]),
+        "text": text,
         "label": f"{address} · {text}",
         "href": (f"#ip-{address}" if host["entries"] else "/discovered?tab=ignored") if host else None,
     }
@@ -472,7 +487,9 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
     @app.exception_handler(Redirect)
-    async def _redirect(_request: Request, exc: Redirect) -> RedirectResponse:
+    async def _redirect(request: Request, exc: Redirect) -> Response:
+        if request.headers.get("hx-request"):  # htmx would load the target into the part
+            return Response(headers={"hx-redirect": exc.url})
         return RedirectResponse(exc.url, status_code=303)
 
     @app.middleware("http")
@@ -509,7 +526,10 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         if user is None:
             if not auth.admin_exists(s):
                 raise Redirect("/setup")
-            nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            here = request.url
+            if request.headers.get("hx-request"):  # a part: come back to the page around it
+                here = urlsplit(request.headers.get("hx-current-url", "/"))
+            nxt = here.path + (f"?{here.query}" if here.query else "")
             raise Redirect(f"/login?next={quote(nxt)}")
         return user
 
@@ -603,7 +623,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
 
     def map_context(request: Request, s: Session) -> dict:
         user = require_admin(request, s)
-        return {"user": user, "map": map_data(s, Fmt(lang_of(request)), request.query_params.get("net"))}
+        data = map_data(s, Fmt(lang_of(request)), request.query_params.get("net"))
+        return {"user": user, "map": data, "new_count": data["new_count"]}
 
     @app.get("/map", response_class=HTMLResponse)
     def network_map(request: Request) -> HTMLResponse:
@@ -1291,7 +1312,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
 
         def allowed() -> bool:
             with db.session() as s:
-                return may_view(request, s)
+                return may_view(request, s, public=scope not in ("scans", "map"))  # pages of the admin
 
         if not await run_in_threadpool(allowed):
             return Response(status_code=403)

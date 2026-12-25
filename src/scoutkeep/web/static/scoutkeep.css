@@ -184,6 +184,7 @@ a.cell:hover { text-decoration: none; }
 .cell.known { background: var(--accent-soft); border: 2px solid var(--accent2); color: var(--link); }
 .cell.skipped { background: var(--off); color: var(--card); }
 .cell.out { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--soft2) 4px 5px); }
+@media (prefers-color-scheme: dark) { .cell.none { background: #43385c; } .cell.active { background: #7c3aed; } }
 .cell.has-new::after { content: ""; position: absolute; right: -2px; top: -2px; width: 10px; height: 10px; border-radius: 50%;
   background: var(--warm); border: 2px solid var(--card); }
 /* sticky: on a phone the end of the map may be off the screen */

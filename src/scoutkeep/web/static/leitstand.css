@@ -224,7 +224,7 @@ footer { font-family: var(--mono); font-size: 12px; }
 .net-map .cell { border-radius: 2px; font-weight: 500; }
 .net-map a.cell { font-weight: 700; }
 .cell.none { background: var(--soft2); color: var(--muted); }
-.cell.active { color: #06130d; }
+.cell.active { background: var(--accent); color: #06130d; }
 .cell.lost { border-width: 1.5px; }
 .cell.known { background: none; border: 1.5px solid #2c8f66; }
 .cell.skipped { background: #46544e; color: var(--fg); }
