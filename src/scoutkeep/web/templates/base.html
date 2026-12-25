@@ -1,20 +1,26 @@
 <!doctype html>
-<html lang="{{ lang }}">
+<html lang="{{ lang }}" data-theme="{{ theme }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="{{ 'dark' if theme == 'leitstand' else 'light dark' }}">
 <title>{% block title %}ScoutKeep{% endblock %}</title>
-<link rel="icon" href="/static/logo.svg?v={{ assets }}" type="image/svg+xml">
-<link rel="preload" href="/static/vendor/nunito-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+{% set logo = "logo-leitstand.svg" if theme == "leitstand" else "logo.svg" %}
+<link rel="icon" href="/static/{{ logo }}?v={{ assets }}" type="image/svg+xml">
+{% for font in (["space-grotesk", "jetbrains-mono"] if theme == "leitstand" else ["nunito"]) %}
+<link rel="preload" href="/static/vendor/{{ font }}-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+{% endfor %}
 <link rel="stylesheet" href="/static/scoutkeep.css?v={{ assets }}">
+{% if theme == "leitstand" %}
+<link rel="stylesheet" href="/static/leitstand.css?v={{ assets }}">
+{% endif %}
 <script src="/static/vendor/htmx-2.0.4.min.js" defer></script>
 {% block head %}{% endblock %}
 <script src="/static/scoutkeep.js?v={{ assets }}" defer></script>
 </head>
 <body data-state="{{ state }}">
 <header class="top">
-  <a class="brand" href="/"><img src="/static/logo.svg?v={{ assets }}" alt="" width="34" height="34"> ScoutKeep</a>
+  <a class="brand" href="/"><img src="/static/{{ logo }}?v={{ assets }}" alt="" width="34" height="34"> ScoutKeep</a>
   <nav aria-label="{{ t('Main') }}" style="display: contents">
     <a class="pill" href="/"{% if path == "/" %} aria-current="page"{% endif %}>{{ t("Dashboard") }}</a>
     {% if user %}
@@ -27,6 +33,11 @@
     <a href="?lang=en"{% if lang == "en" %} aria-current="true"{% endif %}>EN</a>
     <a href="?lang=de"{% if lang == "de" %} aria-current="true"{% endif %}>DE</a>
   </span>
+  {# the other look; scoutkeep.js keeps the rest of the address (tab, open form) #}
+  {% set other = t("Switch to the look “Warm”") if theme == "leitstand" else t("Switch to the look “Control room”") %}
+  <a class="pill round" href="?theme={{ "warm" if theme == "leitstand" else "leitstand" }}" aria-label="{{ other }}" title="{{ other }}" data-theme-switch>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">{% if theme == "leitstand" %}<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>{% else %}<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4.8"/><path d="M12 12l6.6-6.6"/>{% endif %}</svg>
+  </a>
   {% if user %}
   <form class="inline" method="post" action="/logout">
     <button class="pill round" type="submit" aria-label="{{ t('Log out') }}" title="{{ t('Log out') }}">

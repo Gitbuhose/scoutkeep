@@ -286,6 +286,7 @@ table.t tbody th { font-weight: 800; }
 @media (max-width: 640px) {
   .top { padding: 14px 16px; }
   main { padding: 8px 16px 32px; }
+  .top .kbd { display: none; } /* no keyboard, and the header needs the room */
   .hello h1 { font-size: 32px; }
   .page-head h1 { font-size: 30px; }
   .tabs.cat-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import re
 import time
 from contextlib import asynccontextmanager
@@ -43,6 +44,7 @@ templates = Jinja2Templates(directory=HERE / "templates")
 WORKER_STALE = timedelta(seconds=60)
 STATES = ("new", "later", "ignored")
 ICON_KINDS = ("lib", "favicon", "letter")
+THEMES = ("warm", "leitstand")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
 SAFE_IMAGE_HEADERS = {
     # An SVG opened directly must not run scripts; images in <img> never do.
@@ -50,9 +52,8 @@ SAFE_IMAGE_HEADERS = {
     "x-content-type-options": "nosniff",
 }
 # Changes with the files, so a browser does not keep old styles with a new page after an update.
-ASSETS = hashlib.sha256(
-    b"".join((HERE / "static" / n).read_bytes() for n in ("scoutkeep.css", "scoutkeep.js", "logo.svg"))
-).hexdigest()[:12]
+ASSET_FILES = ("scoutkeep.css", "leitstand.css", "scoutkeep.js", "logo.svg", "logo-leitstand.svg")
+ASSETS = hashlib.sha256(b"".join((HERE / "static" / n).read_bytes() for n in ASSET_FILES)).hexdigest()[:12]
 EVENTS_POLL = 2.0
 EVENTS_KEEPALIVE = 15.0
 
@@ -107,7 +108,27 @@ def tile_view(tile: Tile, cat_index: int, f: Fmt) -> dict:
         "online": tile.online,
         "status": status,
         "title": title,
+        "reading": reading(tile, f),
+        "address": tile.link.split("://", 1)[-1].rstrip("/"),
+        "blip": blip(tile.id),
     }
+
+
+def reading(tile: Tile, f: Fmt) -> str:
+    """The status of a tile in the theme Leitstand: an instrument reading instead of awake/asleep."""
+    if tile.online is True:
+        return f"{f.num(tile.latency_ms, 0)} ms" if tile.latency_ms is not None else f.t("active")
+    if tile.online is False:
+        return f.t("lost {ago}", ago=f.ago(tile.last_seen)) if tile.last_seen else f.t("not reachable")
+    return f.t("not checked yet")
+
+
+def blip(number: int, rim: bool = False) -> str:
+    """Where a dot sits on the radar, as CSS. It follows from the id (golden angle), so a dot keeps its
+    place when others come and go; it says nothing about the network. rim: the ring of new contacts."""
+    angle = math.radians(number * 137.5 % 360)
+    radius = 45 if rim else 12 + number * 23 % 30
+    return f"left: {50 + radius * math.cos(angle):.1f}%; top: {50 + radius * math.sin(angle):.1f}%"
 
 
 def dashboard_data(s: Session, f: Fmt) -> dict:
@@ -244,9 +265,10 @@ def _count(spec: str) -> int:
         return 0
 
 
-def state_token(s: Session, progress: bool = False) -> str:
+def state_token(s: Session, progress: bool = False, latency: bool = False) -> str:
     """Changes whenever something on screen should change; the events stream compares it. The
-    progress of a running scan only counts for the Scans page (progress=True)."""
+    progress of a running scan only counts for the Scans page (progress=True), the response times
+    only for the dashboard in the theme Leitstand, which shows them (latency=True)."""
     new = s.scalar(select(func.count()).select_from(Service).where(Service.state == "new"))
     tiles = s.execute(
         select(Tile.id, Tile.online, Tile.category_id, Tile.position, Tile.name, Tile.url, Tile.public_url)
@@ -256,6 +278,10 @@ def state_token(s: Session, progress: bool = False) -> str:
     w = worker_status()["running"]
     scan = run and (run.id, run.status, run.done if progress else None)
     raw = repr((new, sorted(tiles), scan, last, w))
+    if latency:
+        raw += repr(
+            sorted((i, round(ms)) for i, ms in s.execute(select(Tile.id, Tile.latency_ms)) if ms is not None)
+        )
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
@@ -295,6 +321,13 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             request.query_params.get("lang") or request.cookies.get("lang"),
         )
 
+    def theme_of(request: Request) -> str:
+        """?theme= or the cookie if valid, otherwise the default of the configuration."""
+        for wanted in (request.query_params.get("theme"), request.cookies.get("theme")):
+            if wanted in THEMES:
+                return wanted
+        return get_settings().theme
+
     def user_of(request: Request, s: Session) -> AdminUser | None:
         return auth.read_cookie(s, request.cookies.get(auth.COOKIE))
 
@@ -308,7 +341,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         return user
 
     def render(request: Request, name: str, s: Session | None = None, **ctx: object) -> HTMLResponse:
-        lang = lang_of(request)
+        lang, theme = lang_of(request), theme_of(request)
         f = Fmt(lang)
         user = ctx.pop("user", None)
         if user is None and s is not None:
@@ -319,7 +352,13 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         # what the page shows, for the live stream of a tab that was loaded in the background; only on
         # the two pages with a stream (their routes already checked who may see them)
         live = s is not None and name in ("dashboard.html", "scans.html")
-        state = state_token(s, progress=name == "scans.html") if live else ""
+        state = ""
+        if live:
+            state = state_token(
+                s,
+                progress=name == "scans.html",
+                latency=name == "dashboard.html" and theme == "leitstand",
+            )
         resp = templates.TemplateResponse(
             request,
             name,
@@ -327,6 +366,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "t": translator(lang),
                 "f": f,
                 "lang": lang,
+                "theme": theme,
                 "version": __version__,
                 "assets": ASSETS,
                 "user": user,
@@ -338,6 +378,10 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         )
         if request.query_params.get("lang") == lang:
             resp.set_cookie("lang", lang, max_age=365 * 86400, samesite="lax")
+        # A part names the theme of the page around it (another tab may have switched meanwhile); that
+        # is not a choice.
+        if request.query_params.get("theme") == theme and not name.startswith("_"):
+            resp.set_cookie("theme", theme, max_age=365 * 86400, samesite="lax")
         return resp
 
     def back(url: str, **params: object) -> RedirectResponse:
@@ -371,6 +415,9 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             "tab": tab,
             "new_count": len(news),
             "has_ranges": discovery.has_ranges(s),
+            # the radar panel beside the tiles
+            "scan": scan_view(s, f) if theme_of(request) == "leitstand" and not editing else None,
+            "blip": blip,
         }
 
     @app.get("/", response_class=HTMLResponse)
@@ -1054,6 +1101,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     @app.get("/events")
     async def events(request: Request, scope: str = "dashboard") -> Response:
         """scope=dashboard: tiles and suggestions; scope=scans: also the progress of a running scan."""
+        latency = scope == "dashboard" and theme_of(request) == "leitstand"
 
         def allowed() -> bool:
             with db.session() as s:
@@ -1064,7 +1112,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
 
         def token() -> str:
             with db.session() as s:
-                return state_token(s, progress=scope == "scans")
+                return state_token(s, progress=scope == "scans", latency=latency)
 
         async def stream():
             last, quiet, sent = None, 0.0, 0

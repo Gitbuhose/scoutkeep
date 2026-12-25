@@ -21,7 +21,7 @@
     }
     function open() {
       if (es) return;
-      es = new EventSource("/events?scope=" + scope);
+      es = new EventSource("/events?scope=" + scope + "&theme=" + document.documentElement.dataset.theme);
       es.addEventListener("changed", function (ev) {
         if (last === null) last = ev.data;
         if (ev.data === last) return;
@@ -269,6 +269,40 @@
     });
   }
 
+  // The switch in the header: the same page in the other look, with its tab or open form. Once the
+  // choice is in the cookie it leaves the address, so that a reload or a bookmark does not switch back.
+  function setupThemeSwitch() {
+    var u = new URL(location.href);
+    if (u.searchParams.has("theme") && /(^|; )theme=/.test(document.cookie)) {
+      u.searchParams.delete("theme");
+      history.replaceState(null, "", u.pathname + u.search + u.hash);
+    }
+    var a = document.querySelector("[data-theme-switch]");
+    if (a) a.addEventListener("click", function () {
+      var here = new URLSearchParams(location.search);
+      here.set("theme", new URL(a.href).searchParams.get("theme"));
+      a.href = "?" + here;
+    });
+  }
+
+  // Theme Leitstand: the clock above the radar. A refresh (every status check, as the response times
+  // change) replaces the radar; its animations then go on where the old ones were.
+  function setupRadar() {
+    function inStep() {
+      var scope = document.querySelector(".scope");
+      if (scope && scope.getAnimations) scope.getAnimations({ subtree: true }).forEach(function (a) { a.startTime = 0; });
+    }
+    function tick() {
+      var el = document.querySelector("[data-clock]"); // looked up each time, a refresh replaces it
+      if (el) el.textContent = new Date().toLocaleTimeString(document.documentElement.lang, { hour12: false });
+    }
+    if (document.documentElement.dataset.theme !== "leitstand") return;
+    tick();
+    inStep();
+    setInterval(tick, 1000);
+    document.body.addEventListener("htmx:afterSwap", function () { tick(); inStep(); });
+  }
+
   function setupToast() {
     var t = document.querySelector("[data-autohide]");
     if (!t) return;
@@ -287,6 +321,8 @@
     setupTileForm();
     setupSortable();
     setupCards();
+    setupThemeSwitch();
+    setupRadar();
     setupToast();
   });
 })();

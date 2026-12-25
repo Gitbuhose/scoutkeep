@@ -6,7 +6,7 @@ ScoutKeep is a self-hosted dashboard that finds the services in your server netw
 offers them as tiles and shows whether they are reachable. No more maintaining tiles by hand.
 
 > **Status:** first usable version (0.1). It scans, suggests, shows the dashboard and checks the
-> tiles. Not yet: the dark "control room" theme, the network map view, the ProxyKeep and Wiki.js
+> tiles. Not yet: the network map view, the ProxyKeep and Wiki.js
 > links. The plan is in [`docs/steckbrief.md`](docs/steckbrief.md) (German).
 
 ## What it does
@@ -31,6 +31,10 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
   gone services turn grey with "asleep for 3 days", an optional subdomain per tile (a click opens it
   instead of the IP address; the status check stays with the IP address), Ctrl+K search, light and
   dark (follows the system), English and German.
+- **Two looks**, chosen per browser with the switch in the header: *Warm* (default) and *Control room*
+  (German *Leitstand*), always dark, with a radar, a list with response times and new finds to accept
+  or ignore right on the dashboard. The address `/?theme=leitstand` chooses
+  it too; `SCOUTKEEP_THEME` sets the default.
 - **Scans:** "Look now" button, interval scan (default hourly), a quicker status check of the tiles
   (default every minute), scan history, rate limit and parallelism, so an IDS/IPS stays quiet.
 - **Admin login** for settings and suggestions; the dashboard can be public (default) or not.
@@ -72,7 +76,8 @@ docker compose up -d --build
 The UI is on port 8080. Data lives in the volume `scoutkeep-data`. Own values go to
 `deploy/docker/.env` (template: [`env.example`](deploy/docker/env.example)): `SK_DATA=./data` keeps
 the data in the folder `deploy/docker/data` instead (for a backup that saves folders; create it first
-with `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` changes the port.
+with `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` changes the port, `SK_TIMEZONE` the
+time zone of the UI and `SK_THEME` its default look.
 
 The worker needs a route into the networks it scans. Three ways:
 
@@ -123,6 +128,7 @@ all optional, see [`config.env.example`](deploy/config/config.env.example):
 | `SCOUTKEEP_SCAN_INTERVAL` | `3600` | full scan, seconds (0 = only by hand) |
 | `SCOUTKEEP_STATUS_INTERVAL` | `60` | status check of the tiles, seconds |
 | `SCOUTKEEP_PUBLIC_DASHBOARD` | `true` | dashboard without login |
+| `SCOUTKEEP_THEME` | `warm` | default look: `warm` or `leitstand` |
 | `SCOUTKEEP_TIMEZONE` | system | e.g. `Europe/Berlin` (the Docker image runs in UTC) |
 | `SCOUTKEEP_ICON_URL` | jsDelivr | where library icons come from; empty = none |
 
@@ -150,7 +156,8 @@ SCOUTKEEP_TEST_DATABASE_URL=mysql+pymysql://user:password@localhost/scoutkeep_te
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). Included under `src/scoutkeep/web/static/vendor`, each with
-its license file: htmx (BSD-0), SortableJS (MIT), the Nunito font (SIL Open Font License 1.1).
+its license file: htmx (BSD-0), SortableJS (MIT), the fonts Nunito, Space Grotesk and
+JetBrains Mono (SIL Open Font License 1.1).
 
 ---
 
@@ -160,7 +167,7 @@ ScoutKeep ist ein selbst gehostetes Dashboard, das die Dienste im Server-Netz se
 Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr von Hand gepflegt werden.
 
 > **Stand:** erste brauchbare Version (0.1). Sie scannt, schlägt vor, zeigt das Dashboard und prüft
-> die Kacheln. Noch nicht dabei: das dunkle Leitstand-Design, die Netzkarte, die Anbindung an
+> die Kacheln. Noch nicht dabei: die Netzkarte, die Anbindung an
 > ProxyKeep und Wiki.js. Der Plan steht im [Steckbrief](docs/steckbrief.md).
 
 ### Was es kann
@@ -182,6 +189,10 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
   Kachel, verschwundene Dienste grau mit „schläft seit 3 Tagen“, je Kachel optional eine Subdomain
   (ein Klick öffnet sie statt der IP-Adresse, der Status-Check bleibt bei der IP-Adresse), Suche mit
   Strg+K, hell und dunkel, Deutsch und Englisch.
+- **Zwei Designs**, je Browser wählbar mit dem Umschalter in der Kopfzeile: *Warm* (Standard) und *Leitstand*,
+  immer dunkel, mit Radar, einer Liste mit Antwortzeiten und neuen Funden zum Übernehmen oder
+  Ignorieren direkt auf dem Dashboard. Auch die Adresse `/?theme=leitstand`
+  wählt ihn, den Standard setzt `SCOUTKEEP_THEME`.
 - **Scans:** Knopf „Jetzt nachsehen“, Intervall-Scan (stündlich), schneller Status-Check der
   Kacheln (jede Minute), Verlauf, Rate-Limit und Parallelität.
 - **Admin-Login** für Einstellungen und Vorschläge; das Dashboard ist wahlweise ohne Login lesbar.
@@ -209,7 +220,8 @@ docker compose up -d --build
 Die Oberfläche läuft auf Port 8080, die Daten liegen im Volume `scoutkeep-data`. Eigene Werte kommen
 nach `deploy/docker/.env` (Vorlage [`env.example`](deploy/docker/env.example)): Mit `SK_DATA=./data`
 liegen die Daten stattdessen im Ordner `deploy/docker/data` (für ein Backup, das Ordner sichert;
-vorher `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` ändert den Port.
+vorher `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` ändert den Port,
+`SK_TIMEZONE` die Zeitzone der Oberfläche und `SK_THEME` ihr Standard-Design.
 
 Der Worker braucht eine Route in die Scanbereiche: Standard-Bridge (Scan über den Docker-Host),
 `network_mode: host` oder eine eigene Adresse in einem vorhandenen Docker-Netz (macvlan/ipvlan) über
