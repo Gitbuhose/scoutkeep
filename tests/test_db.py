@@ -148,3 +148,16 @@ def test_an_unknown_theme_does_not_stop_the_processes(monkeypatch, caplog):
     monkeypatch.setenv("SCOUTKEEP_THEME", "dark")
     assert get_settings.__wrapped__().theme == "warm"
     assert "SCOUTKEEP_THEME=dark" in caplog.text
+
+
+@pytest.mark.skipif(not TEST_DB, reason="MySQL only")
+def test_migration_0005_keeps_names_apart_that_were_different():
+    from alembic import command
+
+    with db.get_engine().begin() as conn:
+        command.upgrade(db.alembic_config(conn), "0004")
+        conn.execute(text("ALTER TABLE category CONVERT TO CHARACTER SET utf8mb3 COLLATE utf8mb3_bin"))
+        conn.execute(text("INSERT INTO category (name, position) VALUES ('Tools', 0), ('tools', 1)"))
+    db.migrate()
+    with db.get_engine().connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM category")).scalar() == 2

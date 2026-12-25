@@ -130,6 +130,7 @@ all optional, see [`config.env.example`](deploy/config/config.env.example):
 | `SCOUTKEEP_DATA_DIR` | `/var/lib/scoutkeep` | database, icon cache, own fingerprints |
 | `SCOUTKEEP_DATABASE_URL` | SQLite in the data dir | `mysql+pymysql://user:password@host/scoutkeep` |
 | `SCOUTKEEP_WEB_PORT` | `8080` | |
+| `SCOUTKEEP_TRUSTED_PROXIES` | `127.0.0.1` | reverse proxy whose `X-Forwarded-*` headers count |
 | `SCOUTKEEP_SCAN_INTERVAL` | `3600` | full scan, seconds (0 = only by hand) |
 | `SCOUTKEEP_STATUS_INTERVAL` | `60` | status check of the tiles, seconds |
 | `SCOUTKEEP_PUBLIC_DASHBOARD` | `true` | dashboard without login |
@@ -142,7 +143,9 @@ Scan ranges, exclusions, ports, parallelism and rate limit are set in the UI und
 - MySQL/MariaDB: ScoutKeep keeps its tables in `utf8mb4` whatever the character set of the database,
   because page titles can hold any character.
 - Behind a reverse proxy: pass the `Host` header through or set `X-Forwarded-Host`; forms from
-  another origin are refused.
+  another origin are refused. If the proxy runs on another host or in another container, set
+  `SCOUTKEEP_TRUSTED_PROXIES` to its address. Otherwise all browsers look like one client to the brake on
+  wrong passwords (after 5 in a row up to 60 s wait), and the login cookie is not marked `Secure`.
 
 Library icons come from [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons)
 (Apache-2.0). The web process fetches an icon the first time it is shown and keeps it in

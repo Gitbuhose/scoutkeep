@@ -389,10 +389,14 @@ def test_open_suggestions_not_seen_for_a_week_go_away():
     cfg = ScanSettings(ranges=[ScanRange("net", "192.0.2.0/24")])
     configure(ranges=cfg.ranges)
     hosts = {"192.0.2.10"}
-    # a cancelled scan says nothing about what is gone
+    # a cancelled scan says nothing about what is gone, one miss after a long time without scans little
     discovery._finish(run_id, ScanResult(cancelled=True), None, hosts, cfg)
     with db.session() as s:
         assert set(s.scalars(select(Service.port))) == {1, 2, 3, 4, 5, 6}
+    discovery._finish(run_id, ScanResult(findings=[web("192.0.2.10", 6)]), None, hosts, cfg)
+    with db.session() as s, s.begin():
+        assert set(s.scalars(select(Service.port))) == {1, 2, 3, 4, 5, 6}
+        run_id = discovery.request_scan(s).id
     discovery._finish(run_id, ScanResult(findings=[web("192.0.2.10", 6)]), None, hosts, cfg)
     with db.session() as s:
         assert set(s.scalars(select(Service.port))) == {2, 3, 4, 5, 6}

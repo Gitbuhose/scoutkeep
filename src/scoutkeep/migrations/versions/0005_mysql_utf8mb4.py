@@ -1,11 +1,12 @@
 """MySQL/MariaDB: all tables in utf8mb4, whatever the database was created with
 
 In a database with the character set utf8mb3 (or latin1) a single page title with an emoji made every
-scan fail. SQLite stores any character and needs nothing.
+scan fail. SQLite stores any character and needs nothing. A later migration that creates a table should
+pass mysql_charset="utf8mb4", otherwise it gets the character set of the database again.
 
 Revision ID: 0005
 Revises: 0004
-Create Date: 2026-12-26
+Create Date: 2026-12-25
 """
 
 from __future__ import annotations
@@ -28,9 +29,18 @@ def upgrade() -> None:
         "SELECT table_name, table_collation FROM information_schema.tables WHERE table_schema = DATABASE()"
     )
     collations = {name: collation or "" for name, collation in rows}
+    known = {
+        row[0] for row in conn.exec_driver_sql("SELECT collation_name FROM information_schema.collations")
+    }
     for table in TABLES:
-        if not collations.get(table, "").startswith("utf8mb4"):
-            conn.exec_driver_sql(f"ALTER TABLE `{table}` CONVERT TO CHARACTER SET utf8mb4")
+        old = collations.get(table, "")
+        if old.startswith("utf8mb4"):
+            continue
+        # the same rules for comparing (utf8mb3_bin -> utf8mb4_bin), so that names that were different
+        # stay different and the unique keys keep fitting
+        new = "utf8mb4_" + old.partition("_")[2]
+        collate = f" COLLATE {new}" if new in known else ""
+        conn.exec_driver_sql(f"ALTER TABLE `{table}` CONVERT TO CHARACTER SET utf8mb4{collate}")
 
 
 def downgrade() -> None:

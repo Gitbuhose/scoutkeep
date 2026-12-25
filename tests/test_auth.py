@@ -69,3 +69,11 @@ def test_throttle():
     assert [t.start("a") for _ in range(5)] == [0] * 5
     now[0] += t.FORGET + 1
     assert [t.start("a") for _ in range(5)] == [0] * 5  # starts afresh
+
+
+def test_throttle_keeps_a_limited_number_of_addresses(monkeypatch):
+    monkeypatch.setattr(auth.Throttle, "MAX_ADDRESSES", 3)
+    t = auth.Throttle(clock=lambda: 1000.0)
+    for address in ("a", "b", "c", "a", "d"):
+        t.start(address)
+    assert list(t.seen) == ["c", "a", "d"]

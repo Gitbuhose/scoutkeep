@@ -161,13 +161,20 @@ def drop_outside(s: Session, scanned: set[str]) -> int:
     return n
 
 
-def drop_unseen(s: Session, now: datetime) -> int:
-    """After a finished scan: open suggestions nobody decided on and that have not answered for
-    FORGET_AFTER go away. If the service comes back, the next scan suggests it again. Tiles and what
-    the admin put under Later or Hidden stay. Returns how many were removed."""
-    return s.execute(
-        delete(Service).where(Service.state == "new", Service.last_seen < now - FORGET_AFTER)
-    ).rowcount
+def drop_unseen(s: Session, run_id: int, now: datetime) -> int:
+    """After the finished scan run_id: open suggestions nobody decided on and that have not answered for
+    FORGET_AFTER go away, if the finished scan before this one missed them, too (after weeks without a
+    scan, one miss says little). If the service comes back, the next scan suggests it again. Tiles and
+    what the admin put under Later or Hidden stay. Returns how many were removed."""
+    before = s.scalars(
+        select(ScanRun.started_at)
+        .where(ScanRun.kind == "full", ScanRun.status == "done", ScanRun.id < run_id)
+        .order_by(ScanRun.id.desc())
+    ).first()
+    if before is None:
+        return 0
+    limit = min(before, now - FORGET_AFTER)
+    return s.execute(delete(Service).where(Service.state == "new", Service.last_seen < limit)).rowcount
 
 
 def update_service(svc: Service, f: Finding) -> None:
@@ -288,7 +295,7 @@ def _finish(
             save_scanned(s, cfg)
             if gone := drop_outside(s, scanned):
                 log.info("full scan %s: %s suggestion(s) outside the scan ranges removed", run_id, gone)
-            if gone := drop_unseen(s, run.finished_at):
+            if gone := drop_unseen(s, run_id, run.finished_at):
                 log.info("full scan %s: %s suggestion(s) not seen for a week removed", run_id, gone)
         old = list(
             s.scalars(

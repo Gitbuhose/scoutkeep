@@ -1018,16 +1018,20 @@ def test_a_cookie_with_other_characters_is_not_logged_in(admin):
     assert r.status_code == 303 and r.headers["location"].startswith("/login")
 
 
-def test_guessing_the_password_gets_slower(admin, monkeypatch):
+def test_guessing_the_password_gets_slower(monkeypatch):
     async def no_sleep(_seconds):
         pass
 
     monkeypatch.setattr("scoutkeep.web.app.asyncio.sleep", no_sleep)
-    admin.post("/logout")
-    codes = [admin.post("/login", data={"password": "wrong"}).status_code for _ in range(7)]
-    assert codes == [200] * 5 + [429] * 2
-    r = admin.post("/login", data={"password": PASSWORD}, headers={"accept-language": "de"})
-    assert r.status_code == 429 and int(r.headers["retry-after"]) in (1, 2)
+    throttle = auth.Throttle(clock=lambda: 1000.0)
+    monkeypatch.setattr(auth, "Throttle", lambda: throttle)
+    with client() as c:
+        c.post("/setup", data={"password": PASSWORD, "password2": PASSWORD})
+        c.post("/logout")
+        codes = [c.post("/login", data={"password": "wrong"}).status_code for _ in range(7)]
+        assert codes == [200] * 5 + [429] * 2
+        r = c.post("/login", data={"password": PASSWORD}, headers={"accept-language": "de"})
+    assert r.status_code == 429 and r.headers["retry-after"] == "2"
     assert "Zu viele Versuche. Bitte in" in r.text and "set-cookie" not in r.headers
 
 
@@ -1192,3 +1196,43 @@ def test_map_opens_on_a_scanned_network(admin):
     assert "<h2>192.0.2.0/24</h2>" in admin.get("/map").text  # the only one with something in it
     add_service(host="198.51.100.5")
     assert "<h2>198.51.100.0/24</h2>" in admin.get("/map").text
+
+
+def test_a_tile_edited_to_the_address_of_its_service_keeps_its_status(admin):
+    sid = add_service()
+    data = {"name": "App", "category": "Tools", "url": "http://git.example.com/"}
+    admin.post(f"/discovered/{sid}/accept", data=data)
+    with db.session() as s:
+        tile_id = s.scalars(select(Tile)).one().id
+    edit_tile(admin, tile_id, "http://192.0.2.10:3000/")
+    with db.session() as s:
+        tile = s.get(Tile, tile_id)
+        assert (tile.service_id, tile.online, tile.url) == (sid, True, "http://192.0.2.10:3000/")
+
+
+def test_a_refused_change_says_so(admin, monkeypatch, caplog):
+    from sqlalchemy.exc import IntegrityError
+
+    from scoutkeep.web import app as web_app
+
+    sid = add_service()
+
+    def refuse():
+        raise IntegrityError("x", {}, Exception("duplicate"))
+
+    monkeypatch.setattr(web_app, "utcnow", refuse)
+    r = admin.post(f"/discovered/{sid}/state", data={"state": "later"})
+    assert "something changed meanwhile" in unquote(r.headers["location"])
+    assert "refused by the database" in caplog.text
+
+
+def test_client_address_behind_a_trusted_proxy(monkeypatch):
+    from scoutkeep.config import get_settings
+    from scoutkeep.web import server
+
+    monkeypatch.setenv("SCOUTKEEP_TRUSTED_PROXIES", "192.0.2.5")
+    get_settings.cache_clear()
+    got = {}
+    monkeypatch.setattr(server.uvicorn, "run", lambda *a, **kw: got.update(kw))
+    server.main()
+    assert got["proxy_headers"] and got["forwarded_allow_ips"] == "192.0.2.5"

@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     web_host: str = "0.0.0.0"
     web_port: int = 8080
 
+    # Address(es) of a reverse proxy, comma separated: only from there are X-Forwarded-For and
+    # X-Forwarded-Proto believed (client address for the login throttle, https for the login cookie).
+    trusted_proxies: str = "127.0.0.1"
+
     # Full range scan and the more frequent status check of known services, in seconds.
     scan_interval: int = 3600
     status_interval: int = 60

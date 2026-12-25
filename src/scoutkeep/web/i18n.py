@@ -240,8 +240,12 @@ DE = {
         "Gilt ab dem nächsten Rundgang. Der entfernt dann Vorschläge außerhalb aller Bereiche aus "
         "„Neu entdeckt“. Kacheln, „Später“ und „Ausgeblendet“ bleiben."
     ),
-    "This suggestion is gone: its address is no longer scanned.": (
-        "Diesen Vorschlag gibt es nicht mehr: Seine Adresse wird nicht mehr durchsucht."
+    "This suggestion is gone: its address is no longer scanned, or it did not answer for a week.": (
+        "Diesen Vorschlag gibt es nicht mehr: Seine Adresse wird nicht mehr durchsucht, oder er hat eine "
+        "Woche lang nicht geantwortet."
+    ),
+    "That did not work, something changed meanwhile. Please try again.": (
+        "Das hat nicht geklappt, inzwischen hat sich etwas geändert. Bitte noch einmal versuchen."
     ),
     "The ranges have changed in the meantime. Please try again.": (
         "Die Bereiche haben sich inzwischen geändert. Bitte noch einmal versuchen."

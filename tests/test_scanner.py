@@ -348,6 +348,9 @@ def test_out_of_file_descriptors_fails_the_scan(monkeypatch):
         ("text/html", "", "utf-8"),
         ("text/html; charset=nonsense", "", "utf-8"),
         ("text/html; charset=utf-16", "", "utf-16"),
+        # not a declaration, and one that cannot be true
+        ("text/html", '<meta name="description" content="charset=latin1"><meta charset="utf-8">', "utf-8"),
+        ("text/html", '<meta charset="utf-16">', "utf-8"),
         # the header wins over the page
         ("text/html; charset=utf-8", '<meta charset="iso-8859-1">', "utf-8"),
     ],

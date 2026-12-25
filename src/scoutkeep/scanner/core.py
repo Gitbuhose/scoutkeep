@@ -142,13 +142,27 @@ async def tcp_check(host: str, port: int, timeout: float) -> TcpResult:
     return TcpResult(host, port, True, round(latency, 1))
 
 
+def _attrs(tag: bytes) -> dict[str, str]:
+    return {
+        m.group(1).lower().decode(): (m.group(2) or m.group(3) or m.group(4) or b"").decode(
+            "utf-8", "replace"
+        )
+        for m in ATTR.finditer(tag)
+    }
+
+
 def _charset(raw: bytes, content_type: str) -> str | None:
     """The declared character set: Content-Type first, then a <meta> at the start of the page."""
     if m := CHARSET.search(content_type):
         return m.group(1)
     for tag in META.findall(raw[:4096]):
-        if m := CHARSET.search(tag.decode("ascii", "replace")):
-            return m.group(1)
+        attrs = _attrs(tag)
+        found = attrs.get("charset", "").strip()
+        if not found and attrs.get("http-equiv", "").lower() == "content-type":
+            m = CHARSET.search(attrs.get("content", ""))
+            found = m.group(1) if m else ""
+        if found:  # a page whose <meta> can be read byte by byte is not in UTF-16
+            return "utf-8" if found.lower().startswith(("utf-16", "utf-32")) else found
     return None
 
 
@@ -189,12 +203,7 @@ def icon_links(raw: bytes) -> list[str]:
     """hrefs of <link rel="icon" ...> in page order; "apple-touch-icon" last, "mask-icon" never."""
     found: list[tuple[int, str]] = []
     for tag in LINK.findall(raw):
-        attrs = {
-            m.group(1).lower().decode(): (m.group(2) or m.group(3) or m.group(4) or b"").decode(
-                "utf-8", "replace"
-            )
-            for m in ATTR.finditer(tag)
-        }
+        attrs = _attrs(tag)
         rel = attrs.get("rel", "").lower().split()
         href = attrs.get("href", "").strip()
         if not href or "icon" not in " ".join(rel) or "mask-icon" in rel:

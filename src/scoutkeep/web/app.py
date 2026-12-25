@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import ipaddress
 import json
+import logging
 import math
 import re
 import time
@@ -39,6 +40,8 @@ from ..scanner.targets import SPEC_PATTERN, RangeError, clean_spec, expand, pars
 from ..settings import Exclusion, ScanRange, load_scan, load_scanned, save_scan
 from .fmt import Fmt, color, initials
 from .i18n import pick_lang, translator
+
+log = logging.getLogger(__name__)
 
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -506,8 +509,10 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         if service_id is None:
             raise exc
         with db.session() as s:
-            gone = s.get(Service, service_id) is None
-        return suggestion_gone(request) if gone else back("/discovered")
+            if s.get(Service, service_id) is None:
+                return suggestion_gone(request)
+        log.warning("%s refused by the database", request.url.path, exc_info=exc)
+        return back("/discovered", error="That did not work, something changed meanwhile. Please try again.")
 
     @app.middleware("http")
     async def same_origin(request: Request, call_next):
@@ -716,8 +721,9 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         }
 
     def suggestion_gone(request: Request) -> Response:
-        """The page was open while a scan removed the suggestion (see discovery.drop_outside)."""
-        resp = back("/discovered", error="This suggestion is gone: its address is no longer scanned.")
+        """The page was open while a scan removed the suggestion (see discovery.drop_outside, drop_unseen)."""
+        text = "This suggestion is gone: its address is no longer scanned, or it did not answer for a week."
+        resp = back("/discovered", error=text)
         if request.headers.get("hx-request"):  # htmx would load the page into the side column
             return Response(headers={"hx-redirect": resp.headers["location"]})
         return resp
@@ -901,9 +907,9 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     def move_tile(s: Session, tile: Tile, url: str) -> None:
         """A new address for a tile. If host or port change, the status check and the map have to follow:
         the service at the old address goes back to "Later", as when a tile is deleted."""
-        moved = discovery.url_target(url) != discovery.url_target(tile.url)
+        same = (discovery.url_target(tile.url), discovery.tile_target(tile))
         tile.url = url
-        if not moved:
+        if discovery.url_target(url) in same:
             return
         old, tile.service = tile.service, None
         if old is not None:

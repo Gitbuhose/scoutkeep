@@ -84,7 +84,7 @@ class Throttle:
     FREE = 5
     MAX_WAIT = 60.0
     FORGET = 15 * 60.0  # without an attempt for this long, the address starts afresh
-    PRUNE_AT = 1000  # addresses in memory before old ones are cleared out
+    MAX_ADDRESSES = 1000  # kept in memory; then the one without an attempt for the longest goes
 
     def __init__(self, clock: Callable[[], float] = time.monotonic):
         self.clock = clock
@@ -101,8 +101,9 @@ class Throttle:
             count = 0
         count += 1
         wait = min(self.MAX_WAIT, 2.0 ** (count - self.FREE + 1)) if count >= self.FREE else 0.0
-        if len(self.seen) >= self.PRUNE_AT:
-            self.seen = {a: v for a, v in self.seen.items() if now - v[1] <= self.FORGET}
+        self.seen.pop(address, None)  # so that the dict stays in the order of the last attempts
+        if len(self.seen) >= self.MAX_ADDRESSES:
+            del self.seen[next(iter(self.seen))]
         self.seen[address] = (count, now, now + wait)
         return 0
 
