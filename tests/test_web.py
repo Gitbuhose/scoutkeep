@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import datetime
 from urllib.parse import unquote
 
@@ -256,6 +257,47 @@ def test_tiles_by_hand_edit_order_delete(admin):
         assert s.get(Category, net).name == "Netzwerk"
         assert [t.name for t in s.scalars(select(Tile))] == ["NAS 2"]
     assert admin.post("/tiles/order", json={"bad": 1}).status_code == 400
+
+
+def tabs_and_sections(page: str) -> tuple[list[str], list[str], list[str]]:
+    """The tab names, the chosen tab(s) and the categories whose tiles show."""
+    tabs = re.findall(r'<a id="cat-tab-[^>]*>([^<]+)</a>', page)
+    chosen = re.findall(r'<a id="cat-tab-[^>]*aria-current="page"[^>]*>([^<]+)</a>', page)
+    shown = [
+        re.search(r'class="cat-name"[^>]*>([^<]+)<', body).group(1)
+        for attrs, body in re.findall(r'<section class="cat"([^>]*)>(.*?)</section>', page, re.S)
+        if "hidden" not in attrs
+    ]
+    return tabs, chosen, shown
+
+
+def test_category_tabs(admin):
+    def add(name: str, category: str) -> None:
+        admin.post("/tiles", data={"name": name, "category": category, "url": f"http://{name}.example.com/"})
+
+    add("router", "Network")
+    assert tabs_and_sections(admin.get("/").text)[0] == []  # one category: nothing to choose
+    add("nas", "Storage")
+    add("hub", "Smart home")  # a new category gets its tab by itself
+    with db.session() as s:
+        ids = {c.name: c.id for c in s.scalars(select(Category))}
+
+    every = ["Network", "Storage", "Smart home"]
+    assert tabs_and_sections(admin.get("/").text) == (["All", *every], ["All"], every)
+    page = admin.get(f"/?cat={ids['Storage']}").text
+    assert tabs_and_sections(page) == (["All", *every], ["Storage"], ["Storage"])
+    assert 'data-name="router"' in page  # hidden, but the search still finds it
+    assert "Alle</a>" in admin.get("/", headers={"accept-language": "de"}).text
+    # visitors who are not logged in get the tabs, too
+    assert tabs_and_sections(client().get("/").text)[0] == ["All", *every]
+
+    for bad in ("999", "x", "", "-1"):
+        assert tabs_and_sections(admin.get(f"/?cat={bad}").text) == (["All", *every], ["All"], every)
+
+    # edit mode: no tabs, every category there (its order is saved as a whole)
+    page = admin.get(f"/?edit=1&cat={ids['Storage']}").text
+    assert "cat-tab-" not in page
+    assert len(re.findall(r'<section class="cat" data-cat="\d+">', page)) == 3  # none hidden
 
 
 def test_hand_made_tile_takes_over_a_suggestion(admin):

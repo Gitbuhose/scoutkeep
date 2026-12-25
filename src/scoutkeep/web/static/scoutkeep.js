@@ -47,6 +47,48 @@
     if (!document.hidden) open();
   }
 
+  // Dashboard tabs: "All" or one category. The address (?cat=3) holds the choice, so a reload, a
+  // bookmark and the back button keep it, and a live refresh (which brings all) gets it applied again.
+  function setupCatTabs() {
+    function bar() { return document.querySelector("[data-cat-tabs]"); }
+    if (!document.getElementById("dashboard-body") || document.querySelector(".editing")) return;
+    function apply() {
+      var nav = bar();
+      var id = new URLSearchParams(location.search).get("cat") || "";
+      var tabs = nav ? Array.prototype.slice.call(nav.querySelectorAll("[data-tab]")) : [];
+      // a category that is gone (or the only one left, without a bar): show all
+      if (!tabs.some(function (a) { return a.dataset.tab === id; })) id = "";
+      tabs.forEach(function (a) {
+        if (a.dataset.tab === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+      });
+      document.querySelectorAll(".cats > [data-cat]").forEach(function (sec) {
+        sec.hidden = id !== "" && sec.dataset.cat !== id;
+      });
+      document.querySelector(".cats").classList.toggle("one", id !== "");
+    }
+    function reveal() { // on a phone the bar scrolls sideways
+      var nav = bar();
+      var a = nav && nav.querySelector("[aria-current]");
+      if (a) nav.scrollLeft = a.offsetLeft - nav.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+    }
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest("[data-tab]");
+      if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (a.href !== location.href) history.pushState(null, "", a.href);
+      apply();
+      reveal();
+    });
+    window.addEventListener("popstate", function () { apply(); reveal(); });
+    var scrolled = 0;
+    document.body.addEventListener("htmx:beforeSwap", function () { if (bar()) scrolled = bar().scrollLeft; });
+    document.body.addEventListener("htmx:afterSwap", function () {
+      apply();
+      if (bar()) bar().scrollLeft = scrolled;
+    });
+    reveal();
+  }
+
   // Ctrl+K (or /): search over the tiles of the dashboard.
   function setupFinder() {
     var dlg = document.getElementById("finder");
@@ -240,6 +282,7 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     connectEvents();
+    setupCatTabs();
     setupFinder();
     setupTileForm();
     setupSortable();

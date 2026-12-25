@@ -27,10 +27,10 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
 - **Suggestions instead of automatism:** new finds land under *Newly discovered*: accept (name,
   category, address, icon), later, or never again. Tiles can be added by hand, too. Open suggestions
   at addresses that are no longer scanned go away with the next scan.
-- **Dashboard:** tiles by category, drag and drop, online status per tile, gone services turn grey
-  with "asleep for 3 days", an optional subdomain per tile (a click opens it instead of the IP
-  address; the status check stays with the IP address), Ctrl+K search, light and dark (follows the
-  system), English and German.
+- **Dashboard:** tiles by category, with a tab per category, drag and drop, online status per tile,
+  gone services turn grey with "asleep for 3 days", an optional subdomain per tile (a click opens it
+  instead of the IP address; the status check stays with the IP address), Ctrl+K search, light and
+  dark (follows the system), English and German.
 - **Scans:** "Look now" button, interval scan (default hourly), a quicker status check of the tiles
   (default every minute), scan history, rate limit and parallelism, so an IDS/IPS stays quiet.
 - **Admin login** for settings and suggestions; the dashboard can be public (default) or not.
@@ -178,10 +178,10 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
 - **Vorschläge statt Automatik:** Neues landet unter *Neu entdeckt*: übernehmen (Name, Kategorie,
   Adresse, Icon), später oder nie wieder. Kacheln lassen sich auch von Hand anlegen. Offene
   Vorschläge an Adressen, die nicht mehr durchsucht werden, verschwinden mit dem nächsten Scan.
-- **Dashboard:** Kacheln nach Kategorien, Drag & Drop, Online-Status je Kachel, verschwundene
-  Dienste grau mit „schläft seit 3 Tagen“, je Kachel optional eine Subdomain (ein Klick öffnet sie
-  statt der IP-Adresse, der Status-Check bleibt bei der IP-Adresse), Suche mit Strg+K, hell und
-  dunkel, Deutsch und Englisch.
+- **Dashboard:** Kacheln nach Kategorien, mit einem Tab je Kategorie, Drag & Drop, Online-Status je
+  Kachel, verschwundene Dienste grau mit „schläft seit 3 Tagen“, je Kachel optional eine Subdomain
+  (ein Klick öffnet sie statt der IP-Adresse, der Status-Check bleibt bei der IP-Adresse), Suche mit
+  Strg+K, hell und dunkel, Deutsch und Englisch.
 - **Scans:** Knopf „Jetzt nachsehen“, Intervall-Scan (stündlich), schneller Status-Check der
   Kacheln (jede Minute), Verlauf, Rate-Limit und Parallelität.
 - **Admin-Login** für Einstellungen und Vorschläge; das Dashboard ist wahlweise ohne Login lesbar.
