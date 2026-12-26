@@ -1,5 +1,6 @@
 # Kept small for the free Actions minutes of a private repository: a pull request runs one Python
-# version, every merge to main runs all of them. The Docker checks are in docker.yml.
+# version, every merge to main runs all of them and the tests against MariaDB. The Docker checks are in
+# docker.yml.
 name: CI
 
 on:
@@ -48,3 +49,30 @@ jobs:
           python3 -m http.server 18081 --bind 127.0.0.1 --directory /tmp/page & sleep 2
           /tmp/wheel-venv/bin/scoutkeep-scan 127.0.0.1 --ports 18081 --json | tee /tmp/scan.json
           grep -q '"fingerprint": "heimdall"' /tmp/scan.json
+
+  mariadb:
+    # The same tests against MariaDB instead of SQLite (the test database is emptied before every test).
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:10.11   # the version of Debian 12
+        env:
+          MARIADB_RANDOM_ROOT_PASSWORD: "1"
+          MARIADB_DATABASE: scoutkeep_test
+          MARIADB_USER: scoutkeep
+          MARIADB_PASSWORD: scoutkeep
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --extra mysql
+      - run: uv run --extra mysql pytest
+        env:
+          SCOUTKEEP_TEST_DATABASE_URL: mysql+pymysql://scoutkeep:scoutkeep@127.0.0.1:3306/scoutkeep_test

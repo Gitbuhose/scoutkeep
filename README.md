@@ -162,7 +162,7 @@ SCOUTKEEP_DATA_DIR=./data uv run scoutkeep-web      # http://localhost:8080
 SCOUTKEEP_DATA_DIR=./data uv run scoutkeep-worker
 uv run pytest && uv run ruff check . && uv run ruff format --check .
 # the same tests against MySQL/MariaDB (the database is emptied before every test):
-SCOUTKEEP_TEST_DATABASE_URL=mysql+pymysql://user:password@localhost/scoutkeep_test uv run pytest
+SCOUTKEEP_TEST_DATABASE_URL=mysql+pymysql://user:password@localhost/scoutkeep_test uv run --extra mysql pytest
 ```
 
 ## License

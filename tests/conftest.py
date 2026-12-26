@@ -9,7 +9,8 @@ from scoutkeep import db
 from scoutkeep.config import get_settings
 
 # Run the tests against MySQL/MariaDB instead of SQLite (the database is emptied before every test):
-#   SCOUTKEEP_TEST_DATABASE_URL=mysql+pymysql://user:password@localhost/scoutkeep_test uv run pytest
+#   export SCOUTKEEP_TEST_DATABASE_URL=mysql+pymysql://user:password@localhost/scoutkeep_test
+#   uv run --extra mysql pytest
 TEST_DB = os.environ.get("SCOUTKEEP_TEST_DATABASE_URL", "")
 
 
