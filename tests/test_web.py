@@ -661,20 +661,23 @@ def test_theme_is_chosen_per_browser(admin):
     assert 'data-theme="warm"' in admin.get("/").text
 
 
-def test_theme_switch_is_in_the_header_of_every_page(admin):
-    def switch(c, path):
-        head = c.get(path).text.split("</header>")[0]
-        return re.search(
-            r'href="([^"]*)" aria-label="([^"]*)" title="[^"]*" data-theme-switch', head
-        ).groups()
+def test_look_is_chosen_under_settings(admin):
+    def looks(page):
+        return re.findall(r'class="look-choice" href="([^"]*)"( aria-current="true")?', page)
 
-    for path in ("/", "/?edit=1", "/discovered", "/scans", "/tiles/new"):
-        assert switch(admin, path) == ("?theme=leitstand", "Switch to the look “Control room”"), path
-    admin.get("/?theme=leitstand")
-    assert switch(admin, "/scans") == ("?theme=warm", "Switch to the look “Warm”")
-    with client() as visitor:  # no login needed
+    warm, dark, on = "?theme=warm", "?theme=leitstand", ' aria-current="true"'
+    for path in ("/", "/?edit=1", "/map", "/discovered", "/scans", "/tiles/new"):
+        head = admin.get(path).text.split("</header>")[0]
+        assert 'href="/settings"' in head and "?theme=" not in head, path
+    assert looks(admin.get("/settings").text) == [(warm, on), (dark, "")]
+    admin.get("/settings?theme=leitstand")
+    assert looks(admin.get("/settings").text) == [(warm, ""), (dark, on)]
+    with client() as visitor:  # no login needed, but then there is nothing else on the page
         for path in ("/", "/login"):
-            assert switch(visitor, path)[0] == "?theme=leitstand", path
+            assert 'href="/settings"' in visitor.get(path).text, path
+        page = visitor.get("/settings").text
+        assert looks(page) == [(warm, on), (dark, "")]
+        assert "/settings/backup" not in page and "/settings/password" not in page
 
 
 def test_default_theme_comes_from_the_configuration(monkeypatch):
@@ -1236,3 +1239,71 @@ def test_client_address_behind_a_trusted_proxy(monkeypatch):
     monkeypatch.setattr(server.uvicorn, "run", lambda *a, **kw: got.update(kw))
     server.main()
     assert got["proxy_headers"] and got["forwarded_allow_ips"] == "192.0.2.5"
+
+
+# --- settings ---------------------------------------------------------------------------------------
+
+
+def error_of(r) -> str:
+    assert r.status_code == 303 and "error=" in r.headers["location"], r.headers.get("location")
+    return unquote(r.headers["location"].split("error=")[1])
+
+
+def test_settings_page_follows_the_login_rule_of_the_dashboard(monkeypatch, admin):
+    monkeypatch.setenv("SCOUTKEEP_PUBLIC_DASHBOARD", "false")
+    from scoutkeep.config import get_settings
+
+    get_settings.cache_clear()
+    assert admin.get("/settings").status_code == 200
+    admin.post("/logout")
+    assert admin.get("/settings").headers["location"] == "/login?next=/settings"
+
+
+def change_password(c, current=PASSWORD, new="another-password", again=None):
+    return c.post("/settings/password", data={"current": current, "password": new, "password2": again or new})
+
+
+def test_change_password(admin):
+    with client() as other:
+        other.post("/login", data={"password": PASSWORD})
+        assert other.get("/scans").status_code == 200
+        r = change_password(admin)
+        assert r.headers["location"] == "/settings?toast=password"
+        assert "The password is changed." in admin.get(r.headers["location"]).text  # still logged in
+        assert other.get("/scans").headers["location"].startswith("/login")
+        assert "wrong" in other.post("/login", data={"password": PASSWORD}).text
+        assert other.post("/login", data={"password": "another-password"}).status_code == 303
+
+
+def test_change_password_refused(admin):
+    assert error_of(change_password(admin, current="wrong")) == "The current password is wrong."
+    assert error_of(change_password(admin, again="different-one")) == "The two passwords differ."
+    assert error_of(change_password(admin, new="short")) == "The password needs at least 8 characters."
+    with db.session() as s:
+        assert auth.authenticate(s, "admin", PASSWORD)
+    assert "Das bisherige Passwort stimmt nicht." in (
+        admin.get("/settings?lang=de&error=The current password is wrong.").text
+    )
+    admin.post("/logout")
+    r = change_password(admin)
+    assert r.headers["location"] == "/login?next=/"  # not the address of the form, that is no page
+    with db.session() as s:
+        assert auth.authenticate(s, "admin", PASSWORD)
+
+
+def test_guessing_the_current_password_has_the_same_brake_as_the_login(admin):
+    for _ in range(auth.Throttle.FREE):
+        assert error_of(change_password(admin, current="wrong")) == "The current password is wrong."
+    assert error_of(change_password(admin)).startswith("Too many attempts.")  # the right one, too
+    assert admin.post("/login", data={"password": PASSWORD}).status_code == 429
+
+
+def test_every_message_of_the_settings_has_german():
+    from scoutkeep.web.i18n import DE
+
+    src = (HERE / "app.py").read_text()
+    part = src[src.index("# --- settings ---") : src.index("# --- login ---")]
+    texts = re.findall(r'(?:error=|None, |why = )"([^"]+)"', part)
+    texts += re.findall(r'BackupError\(\s*"([^"]+)"', (HERE.parent / "backup.py").read_text())
+    assert len(set(texts)) == 10, "pattern broken?"
+    assert sorted(set(texts) - DE.keys()) == []

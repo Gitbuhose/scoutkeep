@@ -1,8 +1,8 @@
 """The web UI. Reads and writes the database; it never scans (that is the worker's job).
 
-Pages: dashboard (/), Newly discovered (/discovered), Scans (/scans), login. Plain forms with
-redirects; htmx loads the accept form beside the cards and refreshes parts of a page when the
-server-sent events stream (/events) says that something changed.
+Pages: dashboard (/), Newly discovered (/discovered), Scans (/scans), Settings (/settings),
+login. Plain forms with redirects; htmx loads the accept form beside the cards and refreshes parts of a
+page when the server-sent events stream (/events) says that something changed.
 """
 
 from __future__ import annotations
@@ -21,24 +21,24 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import httpx
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
 
-from .. import __version__, auth, db, discovery
+from .. import __version__, auth, backup, db, discovery
 from ..config import THEMES, get_settings
 from ..models import AdminUser, Category, ScanRun, Service, Tile, WorkerHeartbeat, utcnow
 from ..scanner import fingerprints as fpmod
 from ..scanner.core import MAX_CONCURRENCY, host_key
 from ..scanner.targets import SPEC_PATTERN, RangeError, clean_spec, expand, parse, parse_ports
 from ..settings import Exclusion, ScanRange, load_scan, load_scanned, save_scan
-from .fmt import Fmt, color, initials
+from .fmt import Fmt, color, initials, now_local
 from .i18n import pick_lang, translator
 
 log = logging.getLogger(__name__)
@@ -552,6 +552,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             if request.headers.get("hx-request"):  # a part: come back to the page around it
                 here = urlsplit(request.headers.get("hx-current-url", "/"))
             nxt = here.path + (f"?{here.query}" if here.query else "")
+            if request.method == "POST":  # the address of a form is no page to come back to
+                nxt = "/"
             raise Redirect(f"/login?next={quote(nxt)}")
         return user
 
@@ -880,6 +882,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             "deleted": t("Tile deleted."),
             "scan": t("ScoutKeep is having a look."),
             "cancelled": t("The scan stops."),
+            "password": t("The password is changed. Other browsers have to log in again."),
+            "loaded": t("The backup is loaded. The status of the tiles follows within a minute or so."),
         }
         prev = request.query_params.get("prev")
         undo = None
@@ -1214,10 +1218,97 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
 
         return edit_scan(request, change)
 
+    # --- settings -----------------------------------------------------------------------------
+
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings_page(request: Request) -> HTMLResponse:
+        """Without login only the look, which every browser chooses for itself."""
+        with db.session() as s:
+            user = user_of(request, s)
+            if user is None and not get_settings().public_dashboard:
+                require_admin(request, s)
+            toast = toast_args(request, s) if user else {}
+            return render(request, "settings.html", s, user=user, **toast)
+
+    @app.post("/settings/password")
+    async def password_change(
+        request: Request, current: str = Form(""), password: str = Form(""), password2: str = Form("")
+    ) -> Response:
+        address = request.client.host if request.client else ""
+
+        def change() -> tuple[str | None, str]:
+            """The new cookie, or None and what is wrong."""
+            with db.session() as s, s.begin():
+                user = require_admin(request, s)
+                if password != password2:
+                    return None, "The two passwords differ."
+                if len(password) < auth.MIN_PASSWORD:
+                    return None, "The password needs at least 8 characters."
+                if wait := throttle.start(address):  # the same brake as for the login
+                    t = translator(lang_of(request))
+                    return None, t("Too many attempts. Please try again in {n} s.", n=wait)
+                if not auth.check_password(current, user.password_hash):
+                    return None, "The current password is wrong."
+                return auth.make_cookie(s, auth.set_password(s, password, user.name)), ""
+
+        cookie, error = await run_in_threadpool(change)
+        if cookie is None:
+            return back("/settings", error=error)
+        throttle.success(address)
+        return log_in(request, back("/settings", toast="password"), cookie)  # this browser stays logged in
+
+    def fingerprints_dir() -> Path:
+        return get_settings().data_dir / "fingerprints"
+
+    @app.get("/settings/backup")
+    def backup_download(request: Request) -> Response:
+        with db.session() as s:
+            require_admin(request, s)
+            data = backup.dump(s, fingerprints_dir())
+        name = f"scoutkeep-backup-{now_local():%Y-%m-%d-%H%M}.json"
+        return Response(
+            data,
+            media_type="application/json",
+            headers={"content-disposition": f'attachment; filename="{name}"', "cache-control": "no-store"},
+        )
+
+    @app.post("/settings/backup")
+    def backup_load(request: Request, file: UploadFile | None = None, replace: str = Form("")) -> Response:
+        t = translator(lang_of(request))
+        try:
+            with db.session() as s, s.begin():
+                require_admin(request, s)
+                if file is None or not file.filename:
+                    return back("/settings", error="Please choose a backup file first.")
+                if not replace:
+                    return back("/settings", error="Please confirm that the backup replaces what is there.")
+                backup.restore(s, backup.read(file.file.read(backup.MAX_BYTES + 1)), fingerprints_dir())
+        except backup.BackupError as e:  # translated here: the message carries values
+            return back("/settings", error=t(e.text, **e.params))
+        except (IntegrityError, DataError, OSError) as e:
+            log.warning("loading the backup failed", exc_info=e)
+            why = "a value the database refuses" if not isinstance(e, OSError) else e.strerror or "?"
+            return back(
+                "/settings",
+                error=t("The backup could not be loaded: {why}. Nothing was changed.", why=t(why)),
+            )
+        return back("/", toast="loaded")
+
     # --- login --------------------------------------------------------------------------------
 
     def safe_next(nxt: str | None) -> str:
         return nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else "/"
+
+    def log_in(request: Request, resp: Response, cookie: str) -> Response:
+        resp.set_cookie(
+            auth.COOKIE,
+            cookie,
+            max_age=auth.SESSION_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+        )
+        return resp
 
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request, next: str = "/") -> HTMLResponse:
@@ -1250,15 +1341,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 return render(request, "login.html", s, next=safe_next(next), error="wrong")
         throttle.success(address)
         resp = RedirectResponse(safe_next(next), status_code=303)
-        resp.set_cookie(
-            auth.COOKIE,
-            cookie,
-            max_age=auth.SESSION_SECONDS,
-            httponly=True,
-            samesite="lax",
-            secure=request.url.scheme == "https",
-        )
-        return resp
+        return log_in(request, resp, cookie)
 
     @app.post("/logout")
     def logout() -> RedirectResponse:
@@ -1286,15 +1369,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 return render(request, "setup.html", s, error="short")
             cookie = auth.make_cookie(s, user)
         resp = RedirectResponse("/scans", status_code=303)
-        resp.set_cookie(
-            auth.COOKIE,
-            cookie,
-            max_age=auth.SESSION_SECONDS,
-            httponly=True,
-            samesite="lax",
-            secure=request.url.scheme == "https",
-        )
-        return resp
+        return log_in(request, resp, cookie)
 
     # --- icons ----------------------------------------------------------------------------------
 

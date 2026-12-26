@@ -31,7 +31,8 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
   gone services turn grey with "asleep for 3 days", an optional subdomain per tile (a click opens it
   instead of the IP address; the status check stays with the IP address), Ctrl+K search, light and
   dark (follows the system), English and German.
-- **Two looks**, chosen per browser with the switch in the header: *Warm* (default) and *Control room*
+- **Two looks**, chosen per browser under *Settings* (the gear in the header, also without login):
+  *Warm* (default) and *Control room*
   (German *Leitstand*), always dark, with a radar, a list with response times and new finds to accept
   or ignore right on the dashboard. The address `/?theme=leitstand` chooses
   it too; `SCOUTKEEP_THEME` sets the default.
@@ -40,7 +41,9 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
   address that was never tried does not look free.
 - **Scans:** "Look now" button, interval scan (default hourly), a quicker status check of the tiles
   (default every minute), scan history, rate limit and parallelism, so an IDS/IPS stays quiet.
-- **Admin login** for settings and suggestions; the dashboard can be public (default) or not.
+- **Admin login** for settings and suggestions; the dashboard can be public (default) or not. The
+  password is changed under *Settings*; that logs out all other browsers.
+- **Backup** as one file under *Settings*, for example to move to a new installation, see [below](#backup).
 
 ## First steps
 
@@ -53,6 +56,19 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
 Forgot the password? `scoutkeep-admin set-password` (Docker:
 `docker compose exec web scoutkeep-admin set-password`, LXC:
 `runuser -u scoutkeep -- /opt/scoutkeep/.venv/bin/scoutkeep-admin set-password`).
+
+## Backup
+
+*Settings* → *Download backup* gives one JSON file with the tiles, categories, found services (also the
+hidden ones), scan settings and own fingerprints. To bring it into a new installation: set the admin
+password there, choose the file under *Settings* and load it. It replaces the tiles, services and scan
+settings that are there; a damaged file or one of a newer version is refused before anything changes. The
+file does not depend on the database (SQLite or MySQL), and later versions read it.
+
+Not in the file: the admin password, the scan history, and what is set outside the UI (`.env` or
+`config.env`); keep a copy of that yourself. The file holds addresses of your network, so do not publish it.
+
+## Scanner on its own
 
 The scanner also runs on its own, without database or UI:
 
@@ -201,7 +217,8 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
   Kachel, verschwundene Dienste grau mit „schläft seit 3 Tagen“, je Kachel optional eine Subdomain
   (ein Klick öffnet sie statt der IP-Adresse, der Status-Check bleibt bei der IP-Adresse), Suche mit
   Strg+K, hell und dunkel, Deutsch und Englisch.
-- **Zwei Designs**, je Browser wählbar mit dem Umschalter in der Kopfzeile: *Warm* (Standard) und *Leitstand*,
+- **Zwei Designs**, je Browser wählbar unter *Einstellungen* (Zahnrad in der Kopfzeile, auch ohne Login):
+  *Warm* (Standard) und *Leitstand*,
   immer dunkel, mit Radar, einer Liste mit Antwortzeiten und neuen Funden zum Übernehmen oder
   Ignorieren direkt auf dem Dashboard. Auch die Adresse `/?theme=leitstand`
   wählt ihn, den Standard setzt `SCOUTKEEP_THEME`.
@@ -210,7 +227,9 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
   nicht gescannt“, damit eine nie geprüfte Adresse nicht frei aussieht.
 - **Scans:** Knopf „Jetzt nachsehen“, Intervall-Scan (stündlich), schneller Status-Check der
   Kacheln (jede Minute), Verlauf, Rate-Limit und Parallelität.
-- **Admin-Login** für Einstellungen und Vorschläge; das Dashboard ist wahlweise ohne Login lesbar.
+- **Admin-Login** für Einstellungen und Vorschläge; das Dashboard ist wahlweise ohne Login lesbar. Das
+  Passwort lässt sich unter *Einstellungen* ändern; alle anderen Browser sind danach abgemeldet.
+- **Backup** als eine Datei unter *Einstellungen*, etwa für den Umzug in eine neue Installation.
 
 ### Erste Schritte
 
@@ -225,6 +244,18 @@ Passwort vergessen: `scoutkeep-admin set-password` (Docker:
 `docker compose exec web scoutkeep-admin set-password`). Der Scanner läuft auch allein auf der
 Kommandozeile: `scoutkeep-scan 192.0.2.0/24 --json`. Die Einstellungen stehen oben unter
 *Settings*.
+
+### Backup
+
+*Einstellungen* → *Backup herunterladen* liefert eine JSON-Datei mit Kacheln, Kategorien, gefundenen (auch
+ausgeblendeten) Diensten, Scan-Einstellungen und eigenen Fingerabdrücken. In einer neuen Installation
+zuerst das Admin-Passwort festlegen, dann die Datei unter *Einstellungen* auswählen und einspielen. Das
+ersetzt die Kacheln, Dienste und Scan-Einstellungen, die dort sind; eine beschädigte Datei oder eine aus
+einer neueren Version wird abgelehnt, bevor sich etwas ändert.
+
+Nicht in der Datei: das Admin-Passwort, der Scan-Verlauf und alles, was außerhalb der Oberfläche
+eingestellt ist (`.env` oder `config.env`); davon selbst eine Kopie aufheben. Die Datei enthält Adressen
+aus deinem Netz, also nicht veröffentlichen.
 
 ### Mit Docker installieren (Hauptweg)
 

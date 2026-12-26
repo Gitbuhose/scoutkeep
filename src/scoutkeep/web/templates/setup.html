@@ -11,6 +11,7 @@
     <label>{{ t("Password") }}<input type="password" name="password" autocomplete="new-password" minlength="8" required autofocus></label>
     <label>{{ t("Password again") }}<input type="password" name="password2" autocomplete="new-password" minlength="8" required></label>
     <div class="buttons"><button class="btn primary" type="submit">{{ t("Set password") }}</button></div>
+    <p class="hint">{{ t("You have a backup from another installation? Set a password first, then load the backup under Settings.") }}</p>
   </form>
 </div>
 {% endblock %}
