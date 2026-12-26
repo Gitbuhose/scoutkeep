@@ -8,10 +8,13 @@ from urllib.parse import unquote
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 
 from scoutkeep import auth, backup, db, discovery
+from scoutkeep.config import get_settings
 from scoutkeep.models import Category, ScanRun, Service, Tile
+from scoutkeep.scanner.core import Finding, ScanResult
 from scoutkeep.settings import (
     Exclusion,
     ScanRange,
@@ -99,8 +102,7 @@ def restore(data: bytes, folder) -> None:
 def empty() -> None:
     with db.session() as s, s.begin():
         for table in (Tile, Category, Service, ScanRun):
-            for row in s.scalars(select(table)):
-                s.delete(row)
+            s.execute(delete(table))
         save_scan(s, ScanSettings())
 
 
@@ -130,6 +132,8 @@ def test_restore_replaces_and_uses_new_ids(tmp_path):
         old = set(s.scalars(select(Service.id)))
         s.add(Service(host="192.0.2.200", port=80, state="new"))
         s.add(Tile(name="New", url="http://192.0.2.200/", category=Category(name="New")))
+        s.flush()
+        old_tiles, old_cats = set(s.scalars(select(Tile.id))), set(s.scalars(select(Category.id)))
         save_scanned(s, load_scan(s))
         run = discovery.request_scan(s)
         s.flush()
@@ -142,9 +146,80 @@ def test_restore_replaces_and_uses_new_ids(tmp_path):
         assert "192.0.2.200" not in {x.host for x in services}
         # browsers keep /icons/service/<id> for an hour: an id must not get another icon
         assert not old & {x.id for x in services}
+        # and a page that is still open must not delete or rename something else
+        assert not old_tiles & set(s.scalars(select(Tile.id)))
+        assert not old_cats & set(s.scalars(select(Category.id)))
         assert load_scanned(s) is None  # the map must not say "nothing found" for what was not tried
         assert s.get(ScanRun, run_id).status == "cancelled"
     assert (tmp_path / "a" / "other.yaml").exists()
+
+
+@pytest.mark.parametrize(("interval", "ranges", "runs"), [("3600", 1, 1), ("0", 1, 0), ("3600", 0, 0)])
+def test_interval_scan_goes_on_in_a_new_installation(tmp_path, monkeypatch, interval, ranges, runs):
+    """The first scan of an installation is started by hand; without one the interval never begins."""
+    monkeypatch.setenv("SCOUTKEEP_SCAN_INTERVAL", interval)
+    get_settings.cache_clear()
+    data = dump(tmp_path)
+    if ranges:
+        data = change(data, "scan/ranges", [{"name": "x", "spec": "192.0.2.0/24"}])
+    restore(data, tmp_path)
+    with db.session() as s:
+        assert [r.status for r in s.scalars(select(ScanRun))] == ["queued"] * runs
+
+
+def test_scan_that_ends_while_a_backup_is_loaded_stores_nothing(tmp_path, monkeypatch):
+    fill(tmp_path / "a")
+    data, before = dump(tmp_path / "a"), content()
+
+    async def scan(*_args, **_kw):  # the worker has not seen the cancel yet
+        restore(data, tmp_path / "a")
+        found = Finding(host="192.0.2.50", port=80, latency_ms=1.0)
+        return ScanResult(findings=[found], tried=1, seconds=1.0, slow=0, cancelled=False)
+
+    monkeypatch.setattr(discovery, "scan", scan)
+    with db.session() as s, s.begin():
+        run = discovery.request_scan(s)
+        s.flush()
+        run_id = run.id
+    assert discovery.run_full(run_id).status == "cancelled"
+    assert content() == before
+    with db.session() as s:
+        assert load_scanned(s) is None
+
+
+def test_categories_the_database_takes_for_the_same_are_merged(tmp_path):
+    """SQLite tells "Tools" from "tools", MySQL does not (and refuses the second one)."""
+    tile = {"url": "http://192.0.2.5/", "created_at": "2026-01-01T00:00:00Z"}
+    names = ("Tools", "Other", "tools", "Tools")
+    cats = [{"name": n, "tiles": [{**tile, "name": str(i)}]} for i, n in enumerate(names)]
+    restore(change(dump(tmp_path), "categories", cats), tmp_path)
+    with db.session() as s:
+        got = [
+            (c.name, [t.name for t in c.tiles])
+            for c in s.scalars(select(Category).order_by(Category.position))
+        ]
+        mysql = s.get_bind().dialect.name == "mysql"
+    merged = [("Tools", ["0", "2", "3"]), ("Other", ["1"])]
+    assert got == (merged if mysql else [("Tools", ["0", "3"]), ("Other", ["1"]), ("tools", ["2"])])
+
+
+def test_fingerprints_are_written_all_or_none(tmp_path):
+    (tmp_path / "a.yaml").write_text("old")
+    (tmp_path / "b.yaml").mkdir()  # cannot be replaced by a file
+    (tmp_path / ".c.yaml.tmp").mkdir()  # cannot be written
+    data = change(dump(tmp_path), "fingerprints", {"a.yaml": "new", "c.yaml": "new"})
+    with pytest.raises(OSError):
+        restore(data, tmp_path)
+    assert (tmp_path / "a.yaml").read_text() == "old"
+    assert not (tmp_path / ".a.yaml.tmp").exists()
+
+
+def test_a_strange_icon_name_is_dropped(tmp_path):
+    fill(tmp_path / "a")
+    data = change(dump(tmp_path / "a"), "categories/1/tiles/0/icon_ref", "../../etc/passwd")
+    restore(data, tmp_path / "a")
+    with db.session() as s:
+        assert set(s.scalars(select(Tile.icon_ref))) == {None}
 
 
 def test_no_secrets_and_every_column_is_considered(tmp_path):
@@ -180,7 +255,6 @@ def change(data: bytes, path: str, value: object) -> bytes:
 BAD = [
     ("categories/1/tiles/0/url", "javascript:alert(1)"),
     ("categories/1/tiles/0/public_url", "javascript:alert(1)"),
-    ("categories/1/tiles/0/icon_ref", "../../etc/passwd"),
     ("categories/1/tiles/0/name", ""),
     ("categories/1/tiles/0/created_at", "0001-01-01T00:00:00+14:00"),
     ("services/1/host", "evil.example.com/"),
@@ -281,7 +355,11 @@ def test_only_for_the_admin(tmp_path, web):
     assert content() == before
 
 
-def test_nothing_changes_when_loading_fails(tmp_path, web, monkeypatch):
+def locked(*_args):
+    raise OperationalError("DELETE", {}, Exception("locked"))
+
+
+def test_nothing_changes_when_loading_fails(tmp_path, web, monkeypatch, caplog):
     fill(tmp_path / "fingerprints")
     data, before = web.get("/settings/backup").content, content()
     fewer = change(data, "categories", [])
@@ -296,6 +374,10 @@ def test_nothing_changes_when_loading_fails(tmp_path, web, monkeypatch):
     d = json.loads(data)
     twice = change(data, "services", [*d["services"], d["services"][0]])
     assert "the database refuses" in error(upload(web, twice))
+    assert "192.0.2.12" not in caplog.text  # the log does not get the content of the file
+    with monkeypatch.context() as m:
+        m.setattr(backup, "restore", locked)
+        assert "database is busy" in error(upload(web, fewer))
     folder = tmp_path / "fingerprints"
     (folder / "own.yaml").unlink()
     folder.rmdir()

@@ -62,7 +62,8 @@ Forgot the password? `scoutkeep-admin set-password` (Docker:
 *Settings* → *Download backup* gives one JSON file with the tiles, categories, found services (also the
 hidden ones), scan settings and own fingerprints. To bring it into a new installation: set the admin
 password there, choose the file under *Settings* and load it. It replaces the tiles, services and scan
-settings that are there; a damaged file or one of a newer version is refused before anything changes. The
+settings that are there (and own fingerprints with the same file name) and starts a scan, unless the
+interval scan is off; a damaged file or one of a newer version is refused before anything changes. The
 file does not depend on the database (SQLite or MySQL), and later versions read it.
 
 Not in the file: the admin password, the scan history, and what is set outside the UI (`.env` or
@@ -250,8 +251,9 @@ Kommandozeile: `scoutkeep-scan 192.0.2.0/24 --json`. Die Einstellungen stehen ob
 *Einstellungen* → *Backup herunterladen* liefert eine JSON-Datei mit Kacheln, Kategorien, gefundenen (auch
 ausgeblendeten) Diensten, Scan-Einstellungen und eigenen Fingerabdrücken. In einer neuen Installation
 zuerst das Admin-Passwort festlegen, dann die Datei unter *Einstellungen* auswählen und einspielen. Das
-ersetzt die Kacheln, Dienste und Scan-Einstellungen, die dort sind; eine beschädigte Datei oder eine aus
-einer neueren Version wird abgelehnt, bevor sich etwas ändert.
+ersetzt die Kacheln, Dienste und Scan-Einstellungen, die dort sind (und eigene Fingerabdrücke mit
+demselben Dateinamen), und startet einen Scan, wenn der Intervall-Scan nicht abgeschaltet ist. Eine
+beschädigte Datei oder eine aus einer neueren Version wird abgelehnt, bevor sich etwas ändert.
 
 Nicht in der Datei: das Admin-Passwort, der Scan-Verlauf und alles, was außerhalb der Oberfläche
 eingestellt ist (`.env` oder `config.env`); davon selbst eine Kopie aufheben. Die Datei enthält Adressen

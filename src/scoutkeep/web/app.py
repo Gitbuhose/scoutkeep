@@ -26,7 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
-from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
@@ -762,8 +762,8 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             raise ValueError("The address has to start with http:// or https://.")
         icon_kind = icon_kind if icon_kind in ICON_KINDS else "letter"
         ref = icon_ref.strip().lower() or None
-        if icon_kind == "lib" and not (ref and SLUG.match(ref)):
-            icon_kind, ref = "letter", None
+        if not (ref and SLUG.match(ref)):
+            icon_kind, ref = "letter" if icon_kind == "lib" else icon_kind, None
         return name, url, icon_kind, ref
 
     def clean_public_url(text: str) -> str | None:
@@ -883,7 +883,9 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             "scan": t("ScoutKeep is having a look."),
             "cancelled": t("The scan stops."),
             "password": t("The password is changed. Other browsers have to log in again."),
-            "loaded": t("The backup is loaded. The status of the tiles follows within a minute or so."),
+            "loaded": t(
+                "The backup is loaded. ScoutKeep now checks what is running, that can take a few minutes."
+            ),
         }
         prev = request.query_params.get("prev")
         undo = None
@@ -1222,11 +1224,9 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request) -> HTMLResponse:
-        """Without login only the look, which every browser chooses for itself."""
+        """Without login only the look, which every browser chooses for itself, also on the login page."""
         with db.session() as s:
             user = user_of(request, s)
-            if user is None and not get_settings().public_dashboard:
-                require_admin(request, s)
             toast = toast_args(request, s) if user else {}
             return render(request, "settings.html", s, user=user, **toast)
 
@@ -1285,13 +1285,17 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 backup.restore(s, backup.read(file.file.read(backup.MAX_BYTES + 1)), fingerprints_dir())
         except backup.BackupError as e:  # translated here: the message carries values
             return back("/settings", error=t(e.text, **e.params))
-        except (IntegrityError, DataError, OSError) as e:
-            log.warning("loading the backup failed", exc_info=e)
-            why = "a value the database refuses" if not isinstance(e, OSError) else e.strerror or "?"
-            return back(
-                "/settings",
-                error=t("The backup could not be loaded: {why}. Nothing was changed.", why=t(why)),
-            )
+        except (DBAPIError, OSError) as e:
+            # not the whole error: it holds the statement with all values
+            log.warning("loading the backup failed: %s", e.orig if isinstance(e, DBAPIError) else e)
+            if isinstance(e, OperationalError):  # e.g. locked by the worker
+                why = "the database is busy, please try again"
+            elif isinstance(e, DBAPIError):
+                why = "a value the database refuses"
+            else:
+                why = e.strerror or "?"
+            text = t("The backup could not be loaded: {why}. Nothing was changed.", why=t(why))
+            return back("/settings", error=text)
         return back("/", toast="loaded")
 
     # --- login --------------------------------------------------------------------------------

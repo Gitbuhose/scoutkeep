@@ -1249,14 +1249,23 @@ def error_of(r) -> str:
     return unquote(r.headers["location"].split("error=")[1])
 
 
-def test_settings_page_follows_the_login_rule_of_the_dashboard(monkeypatch, admin):
+def test_look_can_be_chosen_without_login_on_a_private_dashboard(monkeypatch, admin):
     monkeypatch.setenv("SCOUTKEEP_PUBLIC_DASHBOARD", "false")
     from scoutkeep.config import get_settings
 
     get_settings.cache_clear()
-    assert admin.get("/settings").status_code == 200
     admin.post("/logout")
-    assert admin.get("/settings").headers["location"] == "/login?next=/settings"
+    assert admin.get("/").status_code == 303
+    page = admin.get("/settings").text
+    assert "look-choice" in page and "/settings/password" not in page
+
+
+def test_an_icon_name_that_cannot_exist_is_not_stored(admin):
+    for kind in ("letter", "lib"):
+        tile = {"name": kind, "url": "http://192.0.2.5/", "icon_kind": kind, "icon_ref": "My Icon!"}
+        admin.post("/tiles", data=tile)
+    with db.session() as s:
+        assert s.execute(select(Tile.icon_kind, Tile.icon_ref)).all() == [("letter", None)] * 2
 
 
 def change_password(c, current=PASSWORD, new="another-password", again=None):
@@ -1305,5 +1314,5 @@ def test_every_message_of_the_settings_has_german():
     part = src[src.index("# --- settings ---") : src.index("# --- login ---")]
     texts = re.findall(r'(?:error=|None, |why = )"([^"]+)"', part)
     texts += re.findall(r'BackupError\(\s*"([^"]+)"', (HERE.parent / "backup.py").read_text())
-    assert len(set(texts)) == 10, "pattern broken?"
+    assert len(set(texts)) == 11, "pattern broken?"
     assert sorted(set(texts) - DE.keys()) == []

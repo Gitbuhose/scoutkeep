@@ -2,9 +2,9 @@
 
 The file does not depend on the database: a newer version reads an older file, and a backup from SQLite
 loads into MySQL. In it: categories and tiles, found services with their state (also what was put under
-Later or Hidden) and favicon, the scan settings and own fingerprints. Not in it: the admin password and
-the key of the login cookies (a new installation sets its own), the scan history, the icon cache, and
-what the operator sets in SCOUTKEEP_* variables.
+Later or Hidden), the favicons of those with a tile, the scan settings and own fingerprints. Not in it:
+the admin password and the key of the login cookies (a new installation sets its own), the scan history,
+the icon cache, and what the operator sets in SCOUTKEEP_* variables.
 
 A new column of tile or service that is worth keeping belongs here, too (a test names the ones left out).
 FORMAT only goes up when an older version would misread the file; fields it does not know are skipped.
@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import binascii
 import ipaddress
+import itertools
 import json
 import logging
 import re
@@ -26,9 +27,10 @@ from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, Field, ValidationError
 from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session, selectinload, undefer
+from sqlalchemy.orm import Session, selectinload
 
 from . import __version__, discovery
+from .config import get_settings
 from .models import Category, Service, Setting, Tile, utcnow
 from .scanner import targets
 from .scanner.core import MAX_CONCURRENCY, sniff_image
@@ -38,7 +40,7 @@ log = logging.getLogger(__name__)
 
 APP = "scoutkeep"
 FORMAT = 1
-MAX_BYTES = 64 * 1024 * 1024  # of a file to load; favicons are the bulk of it, at most 80 kB each
+MAX_BYTES = 64 * 1024 * 1024  # of a file to load; favicons are the bulk of it, up to 80 kB as text each
 FINGERPRINT_FILE = re.compile(r"[^./\\\0][^/\\\0]{0,95}\.ya?ml")
 
 
@@ -62,6 +64,11 @@ def _web_address(v: str) -> str:
     if u.scheme not in ("http", "https") or not u.netloc:
         raise ValueError("not an http(s) address")
     return v
+
+
+def _icon_ref(v: str | None) -> str | None:
+    """Only a hint for the icon collection: one that cannot be a name there is no reason to refuse a file."""
+    return v if v and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", v) else None
 
 
 def _spec(v: str) -> str:
@@ -117,7 +124,7 @@ class TileIn(BaseModel):
     url: WebAddress
     public_url: WebAddress | None = None
     icon_kind: Literal["lib", "favicon", "letter"] = "letter"
-    icon_ref: str | None = Field(None, max_length=100, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    icon_ref: Annotated[str | None, AfterValidator(_icon_ref)] = None
     last_seen: Time | None = None
     created_at: Time
     service: str | None = None  # host:port of an entry in services
@@ -159,7 +166,15 @@ def _values(row: object, fields: tuple[str, ...]) -> dict:
 
 
 def dump(s: Session, fingerprints_dir: Path) -> bytes:
-    services = list(s.scalars(select(Service).options(undefer(Service.favicon)).order_by(Service.id)))
+    services = list(s.scalars(select(Service).order_by(Service.id)))
+    # only for tiles: the next scan fetches those of the suggestions again
+    favicons = dict(
+        s.execute(
+            select(Service.id, Service.favicon).where(
+                Service.state == "accepted", Service.favicon.is_not(None)
+            )
+        ).all()
+    )
     address = {svc.id: svc.address for svc in services}
     cats = s.scalars(
         select(Category).options(selectinload(Category.tiles)).order_by(Category.position, Category.id)
@@ -183,7 +198,7 @@ def dump(s: Session, fingerprints_dir: Path) -> bytes:
         "services": [
             {
                 **_values(svc, SERVICE_FIELDS),
-                "favicon": base64.b64encode(svc.favicon).decode() if svc.favicon else None,
+                "favicon": base64.b64encode(favicons[svc.id]).decode() if svc.id in favicons else None,
             }
             for svc in services
         ],
@@ -243,19 +258,23 @@ def _favicon(text: str | None) -> dict:
 
 def restore(s: Session, backup: Backup, fingerprints_dir: Path) -> None:
     """Replace tiles, categories, services and scan settings by those of the backup. Runs in the
-    transaction of the caller; own fingerprint files with other names stay."""
+    transaction of the caller. Own fingerprint files with the same name are replaced, others stay."""
     discovery.cancel_scan(s)  # it runs with the old ranges, and its results belong to the old services
-    # New ids: browsers keep favicons for an hour under the id of the service.
-    first_id = (s.scalar(select(func.max(Service.id))) or 0) + 1
-    for table in (Tile, Category, Service):
+    # New ids: a browser keeps favicons for an hour under the id of the service, and a page that is still
+    # open must not delete or rename something else.
+    service_ids, tile_ids, category_ids = (
+        itertools.count((s.scalar(select(func.max(table.id))) or 0) + 1)
+        for table in (Service, Tile, Category)
+    )
+    for table in (Service, Tile, Category):  # services first, like the worker: no deadlock on MySQL
         s.execute(delete(table))
     # what the last scan tried says nothing about the loaded services (network map: "not scanned yet")
     s.execute(delete(Setting).where(Setting.key == "scanned"))
 
     services: dict[str, Service] = {}
-    for i, entry in enumerate(backup.services):
+    for entry in backup.services:
         svc = Service(
-            id=first_id + i,
+            id=next(service_ids),
             **{k: getattr(entry, k) for k in SERVICE_FIELDS},
             **_favicon(entry.favicon),
         )
@@ -264,11 +283,16 @@ def restore(s: Session, backup: Backup, fingerprints_dir: Path) -> None:
         services[svc.address] = svc
         s.add(svc)
     s.flush()
-    for cpos, entry in enumerate(c for c in backup.categories if c.tiles):
-        cat = Category(name=entry.name, position=cpos)
-        s.add(cat)
-        for tpos, t in enumerate(entry.tiles):
-            tile = Tile(category=cat, position=tpos, **{k: getattr(t, k) for k in TILE_FIELDS})
+    for entry in (c for c in backup.categories if c.tiles):
+        # The database decides what the same name is: MySQL does not tell "Tools" from "tools".
+        cat = s.scalars(select(Category).where(Category.name == entry.name)).first()
+        if cat is None:
+            cat = Category(id=next(category_ids), name=entry.name)
+            cat.position = cat.id  # they count up
+            s.add(cat)
+        for t in entry.tiles:
+            tile = Tile(id=next(tile_ids), category=cat, **{k: getattr(t, k) for k in TILE_FIELDS})
+            tile.position = tile.id
             svc = services.pop(t.service, None) if t.service else None  # one tile per service
             if svc is not None:
                 tile.service, svc.state = svc, "accepted"
@@ -285,10 +309,26 @@ def restore(s: Session, backup: Backup, fingerprints_dir: Path) -> None:
             timeout=scan.timeout,
         ),
     )
+    # The first scan of an installation waits for the admin, who may have addresses to skip; here they
+    # are entered already. Without this one, the interval scan would never begin.
+    if scan.ranges and get_settings().scan_interval > 0:
+        discovery.request_scan(s, trigger="manual")
     s.flush()
-    # last, when the database has taken everything
-    for name, text in backup.fingerprints.items():
-        fingerprints_dir.mkdir(parents=True, exist_ok=True)
-        tmp = fingerprints_dir / f".{name}.tmp"
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(fingerprints_dir / name)
+    _write_fingerprints(backup.fingerprints, fingerprints_dir)  # last, when the database has taken everything
+
+
+def _write_fingerprints(files: dict[str, str], folder: Path) -> None:
+    """All or nothing, as far as a file system can: the new files only take their place when all of them
+    are written."""
+    written: list[tuple[Path, Path]] = []
+    try:
+        for name, text in files.items():
+            folder.mkdir(parents=True, exist_ok=True)
+            tmp = folder / f".{name}.tmp"
+            written.append((tmp, folder / name))
+            tmp.write_text(text, encoding="utf-8")
+        for tmp, target in written:
+            tmp.replace(target)
+    finally:
+        for tmp, _ in written:
+            tmp.unlink(missing_ok=True)

@@ -282,10 +282,12 @@ def _finish(
     run_id: int, result: ScanResult, stop: threading.Event | None, scanned: set[str], cfg: ScanSettings
 ) -> None:
     with db.session() as s, s.begin():
+        # A cancel in the last moment counts, too: after loading a backup the results would be wrong.
+        cancelled = not _move(s, run_id, "running", finished_at=utcnow()) or result.cancelled
         run = s.get(ScanRun, run_id)
-        run.finished_at = utcnow()
+        run.finished_at = run.finished_at or utcnow()
         run.done, run.slow = result.tried, result.slow
-        if result.cancelled:
+        if cancelled:
             run.status = "cancelled"  # partial results are not stored: they would look like losses
             if stop and stop.is_set():
                 run.error = "worker stopped during the scan"

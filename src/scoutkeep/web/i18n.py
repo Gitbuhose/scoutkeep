@@ -371,12 +371,13 @@ DE = {
     ),
     "Please choose a backup file first.": "Bitte zuerst eine Backup-Datei auswählen.",
     "Please confirm that the backup replaces what is there.": "Bitte bestätige, dass das Backup ersetzt, was da ist.",
-    "The backup is loaded. The status of the tiles follows within a minute or so.": (
-        "Das Backup ist eingespielt. Der Status der Kacheln folgt in etwa einer Minute."
+    "The backup is loaded. ScoutKeep now checks what is running, that can take a few minutes.": (
+        "Das Backup ist eingespielt. ScoutKeep prüft jetzt, was läuft, das kann ein paar Minuten dauern."
     ),
     "The backup could not be loaded: {why}. Nothing was changed.": (
         "Das Backup ließ sich nicht einspielen: {why}. Es wurde nichts geändert."
     ),
+    "the database is busy, please try again": "die Datenbank ist beschäftigt, bitte noch einmal versuchen",
     "a value the database refuses": "ein Wert, den die Datenbank ablehnt",
     # backup.py (BackupError)
     "The file is larger than {n} MB, that is not a backup.": "Die Datei ist größer als {n} MB, das ist kein Backup.",
