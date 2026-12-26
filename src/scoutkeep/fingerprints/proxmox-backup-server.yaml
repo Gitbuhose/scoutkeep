@@ -4,4 +4,4 @@ icon: proxmox
 category: Infrastructure
 ports: [8007]
 match:
-  - title: "Proxmox Backup Server"
+  - title: '(?:^|[-–—|·:»]\s)Proxmox Backup Server'

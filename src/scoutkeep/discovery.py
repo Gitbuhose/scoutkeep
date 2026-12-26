@@ -26,6 +26,7 @@ from .settings import ScanSettings, load_scan, save_scanned
 log = logging.getLogger(__name__)
 
 KEEP_RUNS = 200  # scan history rows kept
+FORGET_AFTER = timedelta(days=7)  # open suggestions that no scan has seen for this long go away
 PROBE_AGAIN = timedelta(days=7)  # probes for an unchanged page; new own fingerprints get a chance
 
 
@@ -80,8 +81,12 @@ def tile_target(tile: Tile) -> tuple[str, int] | None:
     """Where the status check connects to: the service's address, or host and port of the URL."""
     if tile.service is not None:
         return tile.service.host, tile.service.port
+    return url_target(tile.url)
+
+
+def url_target(url: str) -> tuple[str, int] | None:
     try:
-        u = urlsplit(tile.url)
+        u = urlsplit(url)
         port = u.port or {"http": 80, "https": 443}.get(u.scheme)
     except ValueError:
         return None
@@ -154,6 +159,22 @@ def drop_outside(s: Session, scanned: set[str]) -> int:
         if host not in keep:  # state again: accepted in the web UI in this very moment
             n += s.execute(delete(Service).where(Service.id == sid, Service.state == "new")).rowcount
     return n
+
+
+def drop_unseen(s: Session, run_id: int, now: datetime) -> int:
+    """After the finished scan run_id: open suggestions nobody decided on and that have not answered for
+    FORGET_AFTER go away, if the finished scan before this one missed them, too (after weeks without a
+    scan, one miss says little). If the service comes back, the next scan suggests it again. Tiles and
+    what the admin put under Later or Hidden stay. Returns how many were removed."""
+    before = s.scalars(
+        select(ScanRun.started_at)
+        .where(ScanRun.kind == "full", ScanRun.status == "done", ScanRun.id < run_id)
+        .order_by(ScanRun.id.desc())
+    ).first()
+    if before is None:
+        return 0
+    limit = min(before, now - FORGET_AFTER)
+    return s.execute(delete(Service).where(Service.state == "new", Service.last_seen < limit)).rowcount
 
 
 def update_service(svc: Service, f: Finding) -> None:
@@ -274,6 +295,8 @@ def _finish(
             save_scanned(s, cfg)
             if gone := drop_outside(s, scanned):
                 log.info("full scan %s: %s suggestion(s) outside the scan ranges removed", run_id, gone)
+            if gone := drop_unseen(s, run_id, run.finished_at):
+                log.info("full scan %s: %s suggestion(s) not seen for a week removed", run_id, gone)
         old = list(
             s.scalars(
                 select(ScanRun.id).where(ScanRun.kind == "full").order_by(ScanRun.id.desc()).offset(KEEP_RUNS)
@@ -324,7 +347,7 @@ def status_check(timeout: float = 2.0) -> int:
     with db.session() as s, s.begin():
         for tid, target in wanted.items():
             tile = s.get(Tile, tid)
-            if tile is None:  # deleted in the meantime
+            if tile is None or tile_target(tile) != target:  # deleted or edited in the meantime
                 continue
             r = results[target]
             tile.online, tile.checked_at = r.open, now

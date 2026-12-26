@@ -273,19 +273,22 @@
     });
   }
 
-  // The switch in the header: the same page in the other look, with its tab or open form. Once the
+  // The switches in the header (look, language): the same page, with its tab or open form. Once the
   // choice is in the cookie it leaves the address, so that a reload or a bookmark does not switch back.
-  function setupThemeSwitch() {
+  function setupSwitches() {
     var u = new URL(location.href);
-    if (u.searchParams.has("theme") && /(^|; )theme=/.test(document.cookie)) {
-      u.searchParams.delete("theme");
+    ["theme", "lang"].forEach(function (key) {
+      if (!u.searchParams.has(key) || document.cookie.split("; ").indexOf(key + "=" + u.searchParams.get(key)) < 0) return;
+      u.searchParams.delete(key);
       history.replaceState(null, "", u.pathname + u.search + u.hash);
-    }
-    var a = document.querySelector("[data-theme-switch]");
-    if (a) a.addEventListener("click", function () {
-      var here = new URLSearchParams(location.search);
-      here.set("theme", new URL(a.href).searchParams.get("theme"));
-      a.href = "?" + here;
+    });
+    document.querySelectorAll("[data-keep-address]").forEach(function (a) {
+      var choice = new URLSearchParams(a.getAttribute("href"));
+      a.addEventListener("click", function () {
+        var here = new URLSearchParams(location.search);
+        choice.forEach(function (value, key) { here.set(key, value); });
+        a.href = "?" + here;
+      });
     });
   }
 
@@ -337,6 +340,7 @@
       if (card) {
         var calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         card.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "nearest" });
+        if (e.detail === 0) card.focus({ preventScroll: true }); // by keyboard: go on in the card
       }
     });
     window.addEventListener("hashchange", function () { text = null; mark(); });
@@ -363,7 +367,7 @@
     setupTileForm();
     setupSortable();
     setupCards();
-    setupThemeSwitch();
+    setupSwitches();
     setupRadar();
     setupMap();
     setupToast();

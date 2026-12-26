@@ -4,5 +4,5 @@ icon: proxmox
 category: Infrastructure
 ports: [8006]
 match:
-  - title: "Proxmox Virtual Environment"
+  - title: '(?:^|[-–—|·:»]\s)Proxmox Virtual Environment'
   - body: 'src="/pve2/js/pvemanagerlib\.js'

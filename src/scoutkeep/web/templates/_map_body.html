@@ -57,7 +57,7 @@
 {% macro hosts(list) %}
 <div class="hosts">
   {% for h in list %}
-  <article class="host {{ h.state }}" id="ip-{{ h.address }}">
+  <article class="host {{ h.state }}" id="ip-{{ h.address }}" tabindex="-1">
     <h3>{{ h.address }}</h3>
     {% for e in h.entries %}
     {% if e.kind == "tile" %}

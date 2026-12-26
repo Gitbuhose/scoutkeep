@@ -4,8 +4,8 @@ icon: vaultwarden
 category: Tools
 ports: [80, 443]
 match:
-  - title: "Vaultwarden"
-  - title: "Bitwarden Web Vault"
+  - title: '(?:^|[-–—|·:»]\s)Vaultwarden'
+  - title: '(?:^|[-–—|·:»]\s)Bitwarden Web Vault'
 probe:
   - path: /alive
     body: '^"?[0-9]{4}-'

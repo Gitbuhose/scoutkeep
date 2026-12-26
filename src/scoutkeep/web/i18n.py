@@ -63,6 +63,10 @@ DE = {
         "Sag ScoutKeep, wo es suchen soll, dann findet es die Dienste von selbst."
     ),
     "Set up scan ranges": "Scanbereiche einrichten",
+    "ScoutKeep knows where to look. You start the first round yourself.": (
+        "ScoutKeep weiß, wo es suchen soll. Den ersten Rundgang startest du selbst."
+    ),
+    "To the first round": "Zum ersten Rundgang",
     "awake": "wach",
     "asleep {ago}": "schläft {ago}",
     "not reachable": "nicht erreichbar",
@@ -200,17 +204,23 @@ DE = {
     ),
     "Progress": "Fortschritt",
     "Where should ScoutKeep look?": "Wo soll ScoutKeep suchen?",
-    "Add the server network below, then ScoutKeep goes round by itself.": (
-        "Trag unten das Server-Netz ein, dann macht ScoutKeep seine Rundgänge von selbst."
+    "Add the server network below, and what to skip there. Then start the first round.": (
+        "Trag unten das Server-Netz ein und was dort ausgelassen werden soll. Starte dann den ersten Rundgang."
+    ),
+    "All {total} connections are tried, {found} ports are open. Now ScoutKeep reads their pages and asks unknown services what they are. With new services that can take a few minutes.": (
+        "Alle {total} Verbindungen sind durch, {found} Ports sind offen. Jetzt liest ScoutKeep die Seiten "
+        "und fragt unbekannte Dienste, was sie sind. Bei neuen Diensten kann das ein paar Minuten dauern."
     ),
     "All quiet in the network.": "Alles ruhig im Netz.",
     "The last round did not finish.": "Der letzte Rundgang ist nicht fertig geworden.",
     "Last round {when}, {secs}, {n} services found.": "Letzter Rundgang {when}, {secs}, {n} Dienste gefunden.",
     "The next one starts at {time}.": "Der nächste startet um {time} Uhr.",
     "Ready for the first round.": "Bereit für den ersten Rundgang.",
-    "It starts by itself at {time}, or right now with the button.": (
-        "Er startet von selbst um {time} Uhr oder gleich mit dem Knopf."
+    "Is there anything to skip, e.g. the gateway or a printer? Enter it below first, then press the button.": (
+        "Soll etwas ausgelassen werden, z. B. das Gateway oder ein Drucker? Trag es zuerst unten ein und "
+        "drück dann den Knopf."
     ),
+    "After that ScoutKeep goes round by itself.": "Danach macht ScoutKeep seine Rundgänge von selbst.",
     "Stop": "Anhalten",
     "Look now": "Jetzt nachsehen",
     "The scan stops.": "Der Scan hält an.",
@@ -230,8 +240,12 @@ DE = {
         "Gilt ab dem nächsten Rundgang. Der entfernt dann Vorschläge außerhalb aller Bereiche aus "
         "„Neu entdeckt“. Kacheln, „Später“ und „Ausgeblendet“ bleiben."
     ),
-    "This suggestion is gone: its address is no longer scanned.": (
-        "Diesen Vorschlag gibt es nicht mehr: Seine Adresse wird nicht mehr durchsucht."
+    "This suggestion is gone: its address is no longer scanned, or it did not answer for a week.": (
+        "Diesen Vorschlag gibt es nicht mehr: Seine Adresse wird nicht mehr durchsucht, oder er hat eine "
+        "Woche lang nicht geantwortet."
+    ),
+    "That did not work, something changed meanwhile. Please try again.": (
+        "Das hat nicht geklappt, inzwischen hat sich etwas geändert. Bitte noch einmal versuchen."
     ),
     "The ranges have changed in the meantime. Please try again.": (
         "Die Bereiche haben sich inzwischen geändert. Bitte noch einmal versuchen."
@@ -284,6 +298,10 @@ DE = {
     "all good": "alles gut",
     "stopped": "angehalten",
     "failed: {error}": "Fehler: {error}",
+    # discovery.py (why a scan failed)
+    "no scan range configured": "kein Scanbereich eingetragen",
+    "the scan ranges hold no address or no port is set": "die Scanbereiche enthalten keine Adresse, oder es ist kein Port eingetragen",
+    "worker restarted during the scan": "der Scanner wurde während des Scans neu gestartet",
     "waiting": "wartet",
     "No round yet.": "Noch kein Rundgang.",
     # network map
@@ -325,6 +343,7 @@ DE = {
         "Kacheln, deren Adresse ein Name ist oder im Internet liegt."
     ),
     # login
+    "Too many attempts. Please try again in {n} s.": "Zu viele Versuche. Bitte in {n} s noch einmal.",
     "Name or password is wrong.": "Name oder Passwort stimmt nicht.",
     "Forgot the password? On the server: scoutkeep-admin set-password": (
         "Passwort vergessen? Auf dem Server: scoutkeep-admin set-password"

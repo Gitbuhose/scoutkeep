@@ -34,6 +34,9 @@
   {% if not has_ranges and user %}
   <p>{{ t("Tell ScoutKeep where to look, then it finds the services by itself.") }}</p>
   <p><a class="btn primary" href="/scans">{{ t("Set up scan ranges") }}</a></p>
+  {% elif user and not scanned %}
+  <p>{{ t("ScoutKeep knows where to look. You start the first round yourself.") }}</p>
+  <p><a class="btn primary" href="/scans">{{ t("To the first round") }}</a></p>
   {% elif user %}
   <p>{{ t("Once the first scan has run, the services it finds show up under Newly discovered.") }}</p>
   <p><a class="btn" href="/tiles/new">{{ t("+ Add a tile yourself") }}</a></p>

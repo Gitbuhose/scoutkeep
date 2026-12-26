@@ -1,7 +1,7 @@
 """The worker process: runs scans and status checks so the web UI stays responsive.
 
-- full scan of the configured ranges every SCOUTKEEP_SCAN_INTERVAL seconds, and whenever the web UI
-  queues one ("Scan now")
+- full scan whenever the web UI queues one ("Look now"), and after the first one by itself every
+  SCOUTKEEP_SCAN_INTERVAL seconds
 - status check (TCP connect) of every tile every SCOUTKEEP_STATUS_INTERVAL seconds
 - heartbeat every 15 s in its own thread, so the UI sees the worker alive during a long scan
 """
@@ -56,7 +56,8 @@ def next_job(now: datetime, scan_interval: int) -> int | None:
         if scan_interval <= 0 or not discovery.has_ranges(s):
             return None
         last = discovery.last_scheduled_start(s)
-        if last is not None and now - last < timedelta(seconds=scan_interval):
+        # The first scan is started by hand, so there is time to enter the addresses to skip.
+        if last is None or now - last < timedelta(seconds=scan_interval):
             return None
         return discovery.request_scan(s, trigger="schedule").id
 

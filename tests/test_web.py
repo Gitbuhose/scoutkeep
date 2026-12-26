@@ -7,7 +7,7 @@ from urllib.parse import unquote
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from scoutkeep import auth, db, discovery, worker
 from scoutkeep.models import Category, ScanRun, Service, Tile
@@ -134,7 +134,7 @@ def test_scan_settings(admin):
     admin.post("/scans/cancel")
     with db.session() as s:
         assert s.scalars(select(ScanRun)).one().status == "cancelled"
-    admin.post("/scans/ranges/0/delete")
+    admin.post("/scans/ranges/0/delete", data={"old": "192.0.2.0/24"})
     with db.session() as s:
         assert load_scan(s).ranges == []
 
@@ -1007,3 +1007,232 @@ def test_refresh_after_logout_goes_to_the_login_page(admin):
             r = c.get(part, headers=headers)
             assert r.status_code == 200 and r.text == ""
             assert r.headers["hx-redirect"] == "/login?next=/map%3Fnet%3D192.0.2.0"
+
+
+# --- small points of the review -----------------------------------------------------------------
+
+
+def test_a_cookie_with_other_characters_is_not_logged_in(admin):
+    admin.cookies.clear()
+    r = admin.get("/scans", headers={"cookie": "scoutkeep_session=1.2.3.ü".encode("latin-1")})
+    assert r.status_code == 303 and r.headers["location"].startswith("/login")
+
+
+def test_guessing_the_password_gets_slower(monkeypatch):
+    async def no_sleep(_seconds):
+        pass
+
+    monkeypatch.setattr("scoutkeep.web.app.asyncio.sleep", no_sleep)
+    throttle = auth.Throttle(clock=lambda: 1000.0)
+    monkeypatch.setattr(auth, "Throttle", lambda: throttle)
+    with client() as c:
+        c.post("/setup", data={"password": PASSWORD, "password2": PASSWORD})
+        c.post("/logout")
+        codes = [c.post("/login", data={"password": "wrong"}).status_code for _ in range(7)]
+        assert codes == [200] * 5 + [429] * 2
+        r = c.post("/login", data={"password": PASSWORD}, headers={"accept-language": "de"})
+    assert r.status_code == 429 and r.headers["retry-after"] == "2"
+    assert "Zu viele Versuche. Bitte in" in r.text and "set-cookie" not in r.headers
+
+
+def test_first_scan_is_offered_not_announced(admin):
+    worker.beat(started_at=datetime(2026, 1, 1))
+    set_ranges("192.0.2.0/24", scanned=False)
+    page = admin.get("/scans").text
+    assert "Ready for the first round." in page and "Enter it below first" in page
+    assert "To the first round" in admin.get("/").text
+
+
+def test_progress_says_when_only_the_probes_are_left(admin):
+    worker.beat(started_at=datetime(2026, 1, 1))
+    with db.session() as s, s.begin():
+        run = ScanRun(
+            kind="full", status="running", started_at=datetime(2026, 1, 1), total=100, done=99, found=7
+        )
+        s.add(run)
+    assert "99 of 100 connections, 7 open ports so far" in admin.get("/scans").text
+    with db.session() as s, s.begin():
+        s.scalars(select(ScanRun)).one().done = 100
+    page = admin.get("/scans").text
+    assert "All 100 connections are tried, 7 ports are open." in page and "so far" not in page
+
+
+def test_reason_of_a_failed_scan_is_translated(admin):
+    with db.session() as s, s.begin():
+        run_id = discovery.request_scan(s).id
+    discovery.run_full(run_id)
+    page = admin.get("/scans", headers={"accept-language": "de"}).text
+    assert "Fehler: kein Scanbereich eingetragen" in page and "no scan range" not in page
+
+
+def accepted_tile(admin, **kw) -> tuple[int, int]:
+    sid = add_service(**kw)
+    admin.post(
+        f"/discovered/{sid}/accept",
+        data={"name": "App", "category": "Tools", "url": "http://192.0.2.10:3000/"},
+    )
+    with db.session() as s:
+        return s.scalars(select(Tile)).one().id, sid
+
+
+def edit_tile(admin, tile_id: int, url: str, **kw) -> None:
+    data = {"name": "App", "category": "Tools", "url": url, "icon_kind": "favicon", **kw}
+    assert admin.post(f"/tiles/{tile_id}", data=data).headers["location"] == "/?edit=1"
+
+
+def test_a_new_address_of_a_tile_moves_the_status_check(admin):
+    tile_id, sid = accepted_tile(admin, favicon=b"\x89PNG", favicon_type="image/png")
+    edit_tile(admin, tile_id, "http://192.0.2.10:3000/login")  # same host and port: nothing moves
+    with db.session() as s:
+        tile = s.get(Tile, tile_id)
+        assert (tile.service_id, tile.online, tile.icon_kind) == (sid, True, "favicon")
+    new = add_service(host="192.0.2.11", port=80)
+    edit_tile(admin, tile_id, "http://192.0.2.11/")
+    with db.session() as s:
+        tile = s.get(Tile, tile_id)
+        assert discovery.tile_target(tile) == ("192.0.2.11", 80)
+        assert (tile.service_id, tile.online, tile.last_seen, tile.icon_kind) == (new, None, None, "letter")
+        assert s.get(Service, sid).state == "later" and s.get(Service, new).state == "accepted"
+    edit_tile(admin, tile_id, "https://192.0.2.12/")  # nothing known there yet
+    with db.session() as s:
+        tile = s.get(Tile, tile_id)
+        assert tile.service_id is None and discovery.tile_target(tile) == ("192.0.2.12", 443)
+
+
+def test_a_moved_tile_does_not_take_the_service_of_another(admin):
+    tile_id, _sid = accepted_tile(admin)
+    admin.post("/tiles", data={"name": "Other", "category": "Tools", "url": "http://192.0.2.11/"})
+    other = add_service(host="192.0.2.11", port=80, state="accepted")
+    with db.session() as s, s.begin():
+        s.scalars(select(Tile).where(Tile.name == "Other")).one().service_id = other
+    edit_tile(admin, tile_id, "http://192.0.2.11/")
+    with db.session() as s:
+        assert s.get(Tile, tile_id).service_id is None
+        assert s.scalars(select(Tile).where(Tile.name == "Other")).one().service_id == other
+
+
+def test_remove_from_an_outdated_page_removes_nothing(admin):
+    set_ranges("192.0.2.0/28", "192.0.2.16/28", "192.0.2.32/28", skip=(("192.0.2.1", ""), ("192.0.2.2", "")))
+    page = admin.get("/scans").text
+    assert '<input type="hidden" name="old" value="192.0.2.16/28"><button' in page
+    assert '<input type="hidden" name="old" value="192.0.2.2"><button' in page
+
+    def specs():
+        with db.session() as s:
+            cfg = load_scan(s)
+        return [r.spec for r in cfg.ranges], [e.address for e in cfg.exclusions]
+
+    admin.post("/scans/ranges/0/delete", data={"old": "192.0.2.0/28"})
+    r = admin.post("/scans/ranges/1/delete", data={"old": "192.0.2.16/28"})  # as the old page numbered it
+    assert "changed in the meantime" in unquote(r.headers["location"])
+    admin.post("/scans/exclusions/0/delete", data={"old": "192.0.2.1"})
+    r = admin.post("/scans/exclusions/1/delete", data={"old": "192.0.2.2"})
+    assert "changed in the meantime" in unquote(r.headers["location"])
+    assert specs() == (["192.0.2.16/28", "192.0.2.32/28"], ["192.0.2.2"])
+
+
+def test_a_range_without_a_name_is_shown_by_its_new_addresses(admin):
+    admin.post("/scans/ranges", data={"spec": "192.0.2.0/28"})
+    data = {"name": "192.0.2.0/28", "spec": "192.0.2.16/28", "old": "192.0.2.0/28"}  # as the form sends it
+    admin.post("/scans/ranges/0", data=data)
+    with db.session() as s:
+        assert load_scan(s).ranges == [ScanRange("192.0.2.16/28", "192.0.2.16/28")]
+
+
+@pytest.mark.parametrize("path", ["accept", "state"])
+def test_a_suggestion_removed_during_the_request(admin, monkeypatch, path):
+    from scoutkeep.web import app as web_app
+
+    accepted_tile(admin)  # so the category exists and nothing is written before the other change
+    sid = add_service(host="192.0.2.20")
+    real = web_app.utcnow
+
+    def scan_removes_it():
+        with db.session() as s, s.begin():
+            s.execute(delete(Service).where(Service.id == sid))
+        return real()
+
+    monkeypatch.setattr(web_app, "utcnow", scan_removes_it)
+    data = {"name": "X", "category": "Tools", "url": "http://192.0.2.20/", "state": "later"}
+    r = admin.post(f"/discovered/{sid}/{path}", data=data)
+    assert r.status_code == 303 and "This suggestion is gone" in unquote(r.headers["location"])
+
+
+def test_open_dashboards_notice_a_renamed_category_and_a_new_icon(admin):
+    tile_id, _sid = accepted_tile(admin)
+
+    def token() -> str:
+        with db.session() as s:
+            return state_token(s)
+
+    seen = [token()]
+    with db.session() as s:
+        cat_id = s.scalars(select(Category)).one().id
+    admin.post(f"/categories/{cat_id}", data={"name": "Renamed"})
+    seen.append(token())
+    edit_tile(
+        admin, tile_id, "http://192.0.2.10:3000/", category="Renamed", icon_kind="lib", icon_ref="grafana"
+    )
+    seen.append(token())
+    assert len(set(seen)) == 3 and token() == seen[-1]
+
+
+def test_ignore_on_the_dashboard_stays_there_with_undo(admin):
+    sid = add_service()
+    page = admin.get("/?theme=leitstand").text
+    assert '<input type="hidden" name="origin" value="dashboard">' in page
+    r = admin.post(f"/discovered/{sid}/state", data={"state": "ignored", "origin": "dashboard"})
+    assert r.headers["location"].startswith("/?toast=ignored")
+    page = admin.get(r.headers["location"]).text
+    assert "will not be shown again" in page and "Undo" in page
+    assert '<input type="hidden" name="origin" value="dashboard">' in page
+    with client() as visitor:
+        assert "will not be shown again" not in visitor.get(r.headers["location"]).text
+
+
+def test_map_opens_on_a_scanned_network(admin):
+    set_ranges("198.51.100.0/28")
+    add_tile("Elsewhere", "http://192.0.2.10/")
+    assert "<h2>192.0.2.0/24</h2>" in admin.get("/map").text  # the only one with something in it
+    add_service(host="198.51.100.5")
+    assert "<h2>198.51.100.0/24</h2>" in admin.get("/map").text
+
+
+def test_a_tile_edited_to_the_address_of_its_service_keeps_its_status(admin):
+    sid = add_service()
+    data = {"name": "App", "category": "Tools", "url": "http://git.example.com/"}
+    admin.post(f"/discovered/{sid}/accept", data=data)
+    with db.session() as s:
+        tile_id = s.scalars(select(Tile)).one().id
+    edit_tile(admin, tile_id, "http://192.0.2.10:3000/")
+    with db.session() as s:
+        tile = s.get(Tile, tile_id)
+        assert (tile.service_id, tile.online, tile.url) == (sid, True, "http://192.0.2.10:3000/")
+
+
+def test_a_refused_change_says_so(admin, monkeypatch, caplog):
+    from sqlalchemy.exc import IntegrityError
+
+    from scoutkeep.web import app as web_app
+
+    sid = add_service()
+
+    def refuse():
+        raise IntegrityError("x", {}, Exception("duplicate"))
+
+    monkeypatch.setattr(web_app, "utcnow", refuse)
+    r = admin.post(f"/discovered/{sid}/state", data={"state": "later"})
+    assert "something changed meanwhile" in unquote(r.headers["location"])
+    assert "refused by the database" in caplog.text
+
+
+def test_client_address_behind_a_trusted_proxy(monkeypatch):
+    from scoutkeep.config import get_settings
+    from scoutkeep.web import server
+
+    monkeypatch.setenv("SCOUTKEEP_TRUSTED_PROXIES", "192.0.2.5")
+    get_settings.cache_clear()
+    got = {}
+    monkeypatch.setattr(server.uvicorn, "run", lambda *a, **kw: got.update(kw))
+    server.main()
+    assert got["proxy_headers"] and got["forwarded_allow_ips"] == "192.0.2.5"

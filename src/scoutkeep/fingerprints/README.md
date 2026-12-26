@@ -26,6 +26,8 @@ probe:                      # active: extra requests, only when nothing matched 
 - Title rules of all fingerprints are tried first, then Server and other headers, then the page body,
   then probes. A dashboard page that lists other services by name is therefore recognised by its own
   title before the body of the page could match one of the services it lists.
+- A title rule should ask for the name at the start of the title or after a separator, as in
+  `'(?:^|[-–—|·:»]\s)Gitea'` ("Sign in - Gitea"): "How to install Gitea" is not a Gitea.
 - Body rules look for markup (an element, a script variable, an asset path, a footer link), never
   for the bare name: a wiki page that mentions "Gitea" is not a Gitea.
 - Probes are extra requests. They only go to new (or "later") services that no rule recognised, one

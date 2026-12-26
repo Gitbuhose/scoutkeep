@@ -121,3 +121,43 @@ def test_migration_0004_keeps_the_tiles():
     with db.session() as s:
         tile = s.get(Tile, 1)
         assert (tile.name, tile.public_url, tile.link) == ("Router", None, "https://192.0.2.1/")
+
+
+@pytest.mark.skipif(not TEST_DB, reason="MySQL only")
+def test_migration_0005_converts_tables_of_an_old_character_set():
+    from alembic import command
+
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        command.upgrade(db.alembic_config(conn), "0004")
+        conn.execute(text("ALTER TABLE service CONVERT TO CHARACTER SET utf8mb3"))
+        conn.execute(
+            text(
+                "INSERT INTO service (host, port, title, state, first_seen, last_seen, state_changed_at) "
+                "VALUES ('192.0.2.10', 80, 'Übersicht', 'new', '2026-01-01', '2026-01-01', '2026-01-01')"
+            )
+        )
+    db.migrate()
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT title FROM service")).scalar() == "Übersicht"
+        conn.execute(text("UPDATE service SET title = 'Home 🏠'"))
+        assert conn.execute(text("SELECT title FROM service")).scalar() == "Home 🏠"
+
+
+def test_an_unknown_theme_does_not_stop_the_processes(monkeypatch, caplog):
+    monkeypatch.setenv("SCOUTKEEP_THEME", "dark")
+    assert get_settings.__wrapped__().theme == "warm"
+    assert "SCOUTKEEP_THEME=dark" in caplog.text
+
+
+@pytest.mark.skipif(not TEST_DB, reason="MySQL only")
+def test_migration_0005_keeps_names_apart_that_were_different():
+    from alembic import command
+
+    with db.get_engine().begin() as conn:
+        command.upgrade(db.alembic_config(conn), "0004")
+        conn.execute(text("ALTER TABLE category CONVERT TO CHARACTER SET utf8mb3 COLLATE utf8mb3_bin"))
+        conn.execute(text("INSERT INTO category (name, position) VALUES ('Tools', 0), ('tools', 1)"))
+    db.migrate()
+    with db.get_engine().connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM category")).scalar() == 2

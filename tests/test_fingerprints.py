@@ -30,6 +30,16 @@ PAGES = [
     ("Uptime Kuma", {}, "", "uptime-kuma"),
     ("Nginx Proxy Manager", {}, "", "nginx-proxy-manager"),
     ("Index of /", {}, "", None),
+    # the name inside a title: after a separator it is the service, in a sentence only a mention
+    ("Sign In - Gitea: Git with a cup of tea", {}, "", "gitea"),
+    ("Login – Nextcloud", {}, "", "nextcloud"),
+    ("nas - Synology DiskStation", {}, "", "synology-dsm"),
+    ("ns1 - Pi-hole", {}, "", "pi-hole"),
+    ("pbs - Proxmox Backup Server", {}, "", "proxmox-backup-server"),
+    ("UniFi Network", {}, "", "unifi-network"),
+    ("How to install Gitea", {}, "", None),
+    ("Moving from Synology to Unraid", {}, "", None),
+    ("My notes about Nextcloud and Pi-hole", {}, "", None),
     # body rules, with markup from the services' own page templates
     (
         "Code",

@@ -4,4 +4,4 @@ icon: unifi
 category: Network
 ports: [8443]
 match:
-  - title: "UniFi"
+  - title: '(?:^|[-–—|·:»]\s)UniFi'

@@ -23,6 +23,7 @@ x-scoutkeep: &scoutkeep
     SCOUTKEEP_TIMEZONE: ${SK_TIMEZONE:-}
     SCOUTKEEP_THEME: ${SK_THEME:-warm}
     # SCOUTKEEP_PUBLIC_DASHBOARD: "false"
+    # SCOUTKEEP_TRUSTED_PROXIES: 192.0.2.5   # a reverse proxy in front of ScoutKeep
     # SCOUTKEEP_SCAN_INTERVAL: 3600
     # SCOUTKEEP_DATABASE_URL: mysql+pymysql://scoutkeep:CHANGE-ME@db.example.com/scoutkeep
 

@@ -4,7 +4,7 @@ icon: pi-hole
 category: Network
 ports: [80]
 match:
-  - title: "Pi-hole"
+  - title: '(?:^|[-–—|·:»]\s)Pi-hole'
 probe:
   - path: /admin/
     body: "Pi-hole"
