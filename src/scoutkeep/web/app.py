@@ -1286,8 +1286,9 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         except backup.BackupError as e:  # translated here: the message carries values
             return back("/settings", error=t(e.text, **e.params))
         except (DBAPIError, OSError) as e:
-            # not the whole error: it holds the statement with all values
-            log.warning("loading the backup failed: %s", e.orig if isinstance(e, DBAPIError) else e)
+            # not the text of a database error: it holds values from the file
+            what = (type(e.orig).__name__, *e.orig.args[:1]) if isinstance(e, DBAPIError) else e
+            log.warning("loading the backup failed: %s", what)
             if isinstance(e, OperationalError):  # e.g. locked by the worker
                 why = "the database is busy, please try again"
             elif isinstance(e, DBAPIError):

@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
+import errno
 import ipaddress
 import itertools
 import json
 import logging
+import os
 import re
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -31,7 +34,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from . import __version__, discovery
 from .config import get_settings
-from .models import Category, Service, Setting, Tile, utcnow
+from .models import Category, ScanRun, Service, Setting, Tile, utcnow
 from .scanner import targets
 from .scanner.core import MAX_CONCURRENCY, sniff_image
 from .settings import Exclusion, ScanRange, ScanSettings, load_scan, save_scan
@@ -312,7 +315,8 @@ def restore(s: Session, backup: Backup, fingerprints_dir: Path) -> None:
     # The first scan of an installation waits for the admin, who may have addresses to skip; here they
     # are entered already. Without this one, the interval scan would never begin.
     if scan.ranges and get_settings().scan_interval > 0:
-        discovery.request_scan(s, trigger="manual")
+        # not request_scan(): the scan that was just cancelled may still be winding down
+        s.add(ScanRun(kind="full", status="queued", trigger="manual", started_at=utcnow()))
     s.flush()
     _write_fingerprints(backup.fingerprints, fingerprints_dir)  # last, when the database has taken everything
 
@@ -324,6 +328,8 @@ def _write_fingerprints(files: dict[str, str], folder: Path) -> None:
     try:
         for name, text in files.items():
             folder.mkdir(parents=True, exist_ok=True)
+            if (folder / name).is_dir():
+                raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), name)
             tmp = folder / f".{name}.tmp"
             written.append((tmp, folder / name))
             tmp.write_text(text, encoding="utf-8")
@@ -331,4 +337,5 @@ def _write_fingerprints(files: dict[str, str], folder: Path) -> None:
             tmp.replace(target)
     finally:
         for tmp, _ in written:
-            tmp.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)

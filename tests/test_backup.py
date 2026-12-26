@@ -185,6 +185,8 @@ def test_scan_that_ends_while_a_backup_is_loaded_stores_nothing(tmp_path, monkey
     assert content() == before
     with db.session() as s:
         assert load_scanned(s) is None
+        # and the scan of the loaded ranges waits its turn, although the old one was still ending
+        assert s.scalars(select(ScanRun.status).order_by(ScanRun.id)).all() == ["cancelled", "queued"]
 
 
 def test_categories_the_database_takes_for_the_same_are_merged(tmp_path):
@@ -203,15 +205,15 @@ def test_categories_the_database_takes_for_the_same_are_merged(tmp_path):
     assert got == (merged if mysql else [("Tools", ["0", "3"]), ("Other", ["1"]), ("tools", ["2"])])
 
 
-def test_fingerprints_are_written_all_or_none(tmp_path):
+@pytest.mark.parametrize("in_the_way", [".b.yaml.tmp", "b.yaml"])
+def test_fingerprints_are_written_all_or_none(tmp_path, in_the_way):
     (tmp_path / "a.yaml").write_text("old")
-    (tmp_path / "b.yaml").mkdir()  # cannot be replaced by a file
-    (tmp_path / ".c.yaml.tmp").mkdir()  # cannot be written
-    data = change(dump(tmp_path), "fingerprints", {"a.yaml": "new", "c.yaml": "new"})
+    (tmp_path / in_the_way).mkdir()
+    data = change(dump(tmp_path), "fingerprints", {"a.yaml": "new", "b.yaml": "new", "c.yaml": "new"})
     with pytest.raises(OSError):
         restore(data, tmp_path)
     assert (tmp_path / "a.yaml").read_text() == "old"
-    assert not (tmp_path / ".a.yaml.tmp").exists()
+    assert not (tmp_path / ".a.yaml.tmp").exists() and not (tmp_path / "c.yaml").exists()
 
 
 def test_a_strange_icon_name_is_dropped(tmp_path):
@@ -374,7 +376,9 @@ def test_nothing_changes_when_loading_fails(tmp_path, web, monkeypatch, caplog):
     d = json.loads(data)
     twice = change(data, "services", [*d["services"], d["services"][0]])
     assert "the database refuses" in error(upload(web, twice))
-    assert "192.0.2.12" not in caplog.text  # the log does not get the content of the file
+    assert (
+        "loading the backup failed" in caplog.text and "192.0.2.99" not in caplog.text
+    )  # the log does not get the content of the file
     with monkeypatch.context() as m:
         m.setattr(backup, "restore", locked)
         assert "database is busy" in error(upload(web, fewer))
