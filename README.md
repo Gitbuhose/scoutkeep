@@ -54,7 +54,7 @@ offers them as tiles and shows whether they are reachable. No more maintaining t
    Found services show up under *Newly discovered*.
 
 Forgot the password? `scoutkeep-admin set-password` (Docker:
-`docker compose exec web scoutkeep-admin set-password`, LXC:
+`docker compose exec scoutkeep scoutkeep-admin set-password`, LXC:
 `runuser -u scoutkeep -- /opt/scoutkeep/.venv/bin/scoutkeep-admin set-password`).
 
 ## Backup
@@ -89,13 +89,39 @@ scoutkeep-scan 192.0.2.10-192.0.2.20 --json
 
 ## Install with Docker (main way)
 
+One folder with one file, no clone: Docker fetches the source by itself and builds the image (the host
+needs `git`).
+
+```sh
+mkdir -p scoutkeep/data && cd scoutkeep
+sudo chown 10001:10001 data      # the user inside the container
+curl -fsSLO https://raw.githubusercontent.com/Gitbuhose/scoutkeep/main/docker-compose.yml
+docker compose up -d
+```
+
+The UI is on port 8080, everything ScoutKeep stores is in `data`. The time zone, the port and an own
+address in the server network are set in [`docker-compose.yml`](docker-compose.yml) itself, its
+comments show how. To update:
+
+```sh
+docker compose build --pull && docker compose up -d
+```
+
+While the repository is private, `curl` does not reach the file (copy it by hand), and the build needs a
+token that may read the repository: see the lines with `GIT_AUTH_TOKEN` in the file.
+
+## Install with Docker from a clone
+
+For changes of your own, or with UI and worker in separate containers:
+
 ```sh
 git clone https://github.com/Gitbuhose/scoutkeep.git
 cd scoutkeep/deploy/docker
 docker compose up -d --build
 ```
 
-The UI is on port 8080. Data lives in the volume `scoutkeep-data`. Own values go to
+The service with the UI is called `web` here instead of `scoutkeep`. Data lives in the volume
+`scoutkeep-data`. Own values go to
 `deploy/docker/.env` (template: [`env.example`](deploy/docker/env.example)): `SK_DATA=./data` keeps
 the data in the folder `deploy/docker/data` instead (for a backup that saves folders; create it first
 with `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` changes the port, `SK_TIMEZONE` the
@@ -139,7 +165,7 @@ starts both. Run it as root; the services themselves do not run as root. To upda
 
 ## Settings
 
-Environment variables (Docker: `environment:` in `compose.yaml`, LXC: `/etc/scoutkeep/config.env`),
+Environment variables (Docker: `environment:` in the compose file, LXC: `/etc/scoutkeep/config.env`),
 all optional, see [`config.env.example`](deploy/config/config.env.example):
 
 | Variable | Default | |
@@ -242,7 +268,7 @@ Kacheln anbietet und zeigt, ob sie erreichbar sind. Kacheln müssen nicht mehr v
    Intervall. Gefundene Dienste erscheinen unter *Neu entdeckt*.
 
 Passwort vergessen: `scoutkeep-admin set-password` (Docker:
-`docker compose exec web scoutkeep-admin set-password`). Der Scanner läuft auch allein auf der
+`docker compose exec scoutkeep scoutkeep-admin set-password`). Der Scanner läuft auch allein auf der
 Kommandozeile: `scoutkeep-scan 192.0.2.0/24 --json`. Die Einstellungen stehen oben unter
 *Settings*.
 
@@ -261,13 +287,39 @@ aus deinem Netz, also nicht veröffentlichen.
 
 ### Mit Docker installieren (Hauptweg)
 
+Ein Ordner mit einer Datei, ohne Klon: Docker holt den Quelltext selbst und baut das Image (auf dem Host
+muss `git` installiert sein).
+
+```sh
+mkdir -p scoutkeep/data && cd scoutkeep
+sudo chown 10001:10001 data      # der Benutzer im Container
+curl -fsSLO https://raw.githubusercontent.com/Gitbuhose/scoutkeep/main/docker-compose.yml
+docker compose up -d
+```
+
+Die Oberfläche läuft auf Port 8080, alles, was ScoutKeep speichert, liegt in `data`. Zeitzone, Port und
+eine eigene Adresse im Server-Netz stehen in der [`docker-compose.yml`](docker-compose.yml) selbst, die
+Kommentare darin zeigen, wie. Aktualisieren:
+
+```sh
+docker compose build --pull && docker compose up -d
+```
+
+Solange das Repo privat ist, kommt `curl` nicht an die Datei (von Hand kopieren), und der Bau braucht ein
+Token, das das Repo lesen darf: siehe die Zeilen mit `GIT_AUTH_TOKEN` in der Datei.
+
+### Mit Docker aus einem Klon
+
+Für eigene Änderungen oder mit Oberfläche und Worker in getrennten Containern:
+
 ```sh
 git clone https://github.com/Gitbuhose/scoutkeep.git
 cd scoutkeep/deploy/docker
 docker compose up -d --build
 ```
 
-Die Oberfläche läuft auf Port 8080, die Daten liegen im Volume `scoutkeep-data`. Eigene Werte kommen
+Der Dienst mit der Oberfläche heißt hier `web` statt `scoutkeep`. Die Daten liegen im Volume
+`scoutkeep-data`. Eigene Werte kommen
 nach `deploy/docker/.env` (Vorlage [`env.example`](deploy/docker/env.example)): Mit `SK_DATA=./data`
 liegen die Daten stattdessen im Ordner `deploy/docker/data` (für ein Backup, das Ordner sichert;
 vorher `mkdir data && sudo chown 10001:10001 data`), `SK_HTTP_PORT` ändert den Port,
