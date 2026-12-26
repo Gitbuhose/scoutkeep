@@ -1,6 +1,10 @@
 # Build from the repository root: docker build -f deploy/docker/Dockerfile .
 FROM python:3.13-slim
 
+LABEL org.opencontainers.image.title="ScoutKeep" \
+      org.opencontainers.image.source="https://github.com/Gitbuhose/scoutkeep" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later"
+
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     SCOUTKEEP_DATA_DIR=/var/lib/scoutkeep
 

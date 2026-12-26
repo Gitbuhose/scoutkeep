@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/docker.yml
       # the build (README.md is copied too, but its text cannot break it)
+      - docker-compose.yml
       - deploy/docker/**
       - .dockerignore
       - LICENSE
@@ -63,6 +64,8 @@ jobs:
           sudo test -f data/scoutkeep.db
       - if: always()
         run: docker compose logs --tail 50; docker compose down; docker rm -f svc
+      - name: The single docker-compose.yml, in a folder of its own
+        run: ./smoke-test.sh scoutkeep:local
 
   one-address:
     # compose.one-address.yaml: web UI and worker in one container on one macvlan address, UI on port 80.
