@@ -89,8 +89,7 @@ scoutkeep-scan 192.0.2.10-192.0.2.20 --json
 
 ## Install with Docker (main way)
 
-One folder with one file, no clone: Docker fetches the source by itself and builds the image (the host
-needs `git`).
+One folder with one file, no clone:
 
 ```sh
 mkdir -p scoutkeep/data && cd scoutkeep
@@ -104,11 +103,12 @@ address in the server network are set in [`docker-compose.yml`](docker-compose.y
 comments show how. To update:
 
 ```sh
-docker compose build --pull && docker compose up -d
+docker compose pull && docker compose up -d
 ```
 
-While the repository is private, `curl` does not reach the file (copy it by hand), and the build needs a
-token that may read the repository: see the lines with `GIT_AUTH_TOKEN` in the file.
+The image `ghcr.io/gitbuhose/scoutkeep` (amd64) is built from `main`. To go back to an older state, put its
+tag `sha-<first 7 characters of the commit>` in place of `latest`; after a database migration that also needs
+the data from before.
 
 ## Install with Docker from a clone
 
@@ -287,8 +287,7 @@ aus deinem Netz, also nicht veröffentlichen.
 
 ### Mit Docker installieren (Hauptweg)
 
-Ein Ordner mit einer Datei, ohne Klon: Docker holt den Quelltext selbst und baut das Image (auf dem Host
-muss `git` installiert sein).
+Ein Ordner mit einer Datei, ohne Klon:
 
 ```sh
 mkdir -p scoutkeep/data && cd scoutkeep
@@ -302,11 +301,12 @@ eine eigene Adresse im Server-Netz stehen in der [`docker-compose.yml`](docker-c
 Kommentare darin zeigen, wie. Aktualisieren:
 
 ```sh
-docker compose build --pull && docker compose up -d
+docker compose pull && docker compose up -d
 ```
 
-Solange das Repo privat ist, kommt `curl` nicht an die Datei (von Hand kopieren), und der Bau braucht ein
-Token, das das Repo lesen darf: siehe die Zeilen mit `GIT_AUTH_TOKEN` in der Datei.
+Das Image `ghcr.io/gitbuhose/scoutkeep` (amd64) wird aus `main` gebaut. Zurück auf einen älteren Stand:
+statt `latest` dessen Tag `sha-<erste 7 Zeichen des Commits>` eintragen; nach einer Datenbank-Migration
+braucht es dazu auch die Daten von vorher.
 
 ### Mit Docker aus einem Klon
 
