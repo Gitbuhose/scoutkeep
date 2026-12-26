@@ -79,8 +79,6 @@ DE = {
     "Categories": "Kategorien",
     "All": "Alle",
     "Search": "Suchen",
-    "Switch to the look “Control room”": "Zum Design „Leitstand“ wechseln",
-    "Switch to the look “Warm”": "Zum Design „Warm“ wechseln",
     # dashboard in the theme Leitstand
     "Sector {spec}": "Sektor {spec}",
     "{n} sectors": "{n} Sektoren",
@@ -342,6 +340,52 @@ DE = {
     "Tiles whose address is a name or lies on the internet.": (
         "Kacheln, deren Adresse ein Name ist oder im Internet liegt."
     ),
+    # settings
+    "Settings": "Einstellungen",
+    "Look": "Aussehen",
+    "Applies to this browser only.": "Gilt nur für diesen Browser.",
+    "Warm": "Warm",
+    "Control room": "Leitstand",
+    "Bright and round, dark if your device is set to dark.": "Hell und rund, dunkel, wenn dein Gerät auf dunkel steht.",
+    "Always dark, with radar and response times.": "Immer dunkel, mit Radar und Antwortzeiten.",
+    "chosen": "gewählt",
+    "Change the password": "Passwort ändern",
+    "Current password": "Bisheriges Passwort",
+    "New password": "Neues Passwort",
+    "New password again": "Neues Passwort noch einmal",
+    "The current password is wrong.": "Das bisherige Passwort stimmt nicht.",
+    "The password is changed. Other browsers have to log in again.": (
+        "Das Passwort ist geändert. Andere Browser müssen sich neu anmelden."
+    ),
+    "Backup": "Backup",
+    "One file with tiles, categories, found and hidden services, scan settings and own fingerprints. Not in it: the admin password and what is set in the configuration file (e.g. .env).": (
+        "Eine Datei mit Kacheln, Kategorien, gefundenen und ausgeblendeten Diensten, Scan-Einstellungen und "
+        "eigenen Fingerabdrücken. Nicht dabei: das Admin-Passwort und was in der Konfigurationsdatei steht "
+        "(z. B. .env)."
+    ),
+    "Download backup": "Backup herunterladen",
+    "Load a backup": "Backup einspielen",
+    "Backup file": "Backup-Datei",
+    "Replace the tiles, services and scan settings that are here now": (
+        "Kacheln, Dienste und Scan-Einstellungen ersetzen, die jetzt hier sind"
+    ),
+    "Please choose a backup file first.": "Bitte zuerst eine Backup-Datei auswählen.",
+    "Please confirm that the backup replaces what is there.": "Bitte bestätige, dass das Backup ersetzt, was da ist.",
+    "The backup is loaded. ScoutKeep now checks what is running, that can take a few minutes.": (
+        "Das Backup ist eingespielt. ScoutKeep prüft jetzt, was läuft, das kann ein paar Minuten dauern."
+    ),
+    "The backup could not be loaded: {why}. Nothing was changed.": (
+        "Das Backup ließ sich nicht einspielen: {why}. Es wurde nichts geändert."
+    ),
+    "the database is busy, please try again": "die Datenbank ist beschäftigt, bitte noch einmal versuchen",
+    "a value the database refuses": "ein Wert, den die Datenbank ablehnt",
+    # backup.py (BackupError)
+    "The file is larger than {n} MB, that is not a backup.": "Die Datei ist größer als {n} MB, das ist kein Backup.",
+    "This file is not a ScoutKeep backup.": "Diese Datei ist kein ScoutKeep-Backup.",
+    "This backup comes from a newer version. Please update ScoutKeep first.": (
+        "Dieses Backup stammt aus einer neueren Version. Bitte zuerst ScoutKeep aktualisieren."
+    ),
+    "The backup is damaged ({where}). Nothing was changed.": "Das Backup ist beschädigt ({where}). Es wurde nichts geändert.",
     # login
     "Too many attempts. Please try again in {n} s.": "Zu viele Versuche. Bitte in {n} s noch einmal.",
     "Name or password is wrong.": "Name oder Passwort stimmt nicht.",
@@ -358,6 +402,10 @@ DE = {
     "The password needs at least 8 characters.": "Das Passwort braucht mindestens 8 Zeichen.",
     "Password again": "Passwort noch einmal",
     "Set password": "Passwort festlegen",
+    "You have a backup from another installation? Set a password first, then load the backup under Settings.": (
+        "Du hast ein Backup aus einer anderen Installation? Leg zuerst ein Passwort fest und spiel das "
+        "Backup dann unter „Einstellungen“ ein."
+    ),
 }
 
 

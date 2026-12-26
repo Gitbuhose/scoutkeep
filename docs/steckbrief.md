@@ -67,6 +67,11 @@ ScoutKeep ist ein selbst gehostetes Dashboard, das die Dienste im Server-Netz se
 - Lokaler Admin-Login für Einstellungen und das Übernehmen von Vorschlägen
 - Dashboard-Ansicht optional ohne Login (konfigurierbar), da ScoutKeep intern läuft
 
+### 7. Einstellungsseite
+- Zahnrad in der Kopfzeile; ohne Login nur die Wahl des Designs (je Browser)
+- Admin-Passwort ändern
+- Backup als eine Datei herunterladen und in eine neue Installation einspielen, unabhängig von der Datenbank; ohne Passwort und ohne die Werte aus der Konfigurationsdatei
+
 ## Optionale Anbindungen (nach v1)
 
 - **ProxyKeep:** Über dessen Lese-API ordnet ScoutKeep einer IP:Port automatisch die schöne URL (`dienst.example.com`) zu → **ProxyKeep braucht dafür eine Lese-API, im ProxyKeep-Steckbrief vormerken**

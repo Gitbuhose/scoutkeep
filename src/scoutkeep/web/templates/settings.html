@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ t("Settings") }} · ScoutKeep{% endblock %}
+{% block content %}
+<section class="page-head"><h1>{{ t("Settings") }}</h1></section>
+{% if error %}<p class="alert" role="alert">{{ t(error) }}</p>{% endif %}
+
+<section class="form look" aria-labelledby="look-head">
+  <h2 id="look-head">{{ t("Look") }}</h2>
+  <p class="hint">{{ t("Applies to this browser only.") }}</p>
+  <div class="looks">
+    <a class="look-choice" href="?theme=warm"{% if theme == "warm" %} aria-current="true"{% endif %}>
+      <svg viewBox="0 0 240 130" aria-hidden="true">
+        <rect width="240" height="130" fill="#f4f1fb"/>
+        <rect x="78" y="12" width="84" height="8" rx="4" fill="#231b3a"/><rect x="50" y="28" width="140" height="14" rx="7" fill="#fff"/>
+        {% for x, c in [(16, "#c2410c"), (69, "#0f766e"), (122, "#be185d"), (175, "#1d4ed8")] %}
+        <rect x="{{ x }}" y="56" width="48" height="58" rx="11" fill="#fff"/><rect x="{{ x + 12 }}" y="64" width="24" height="24" rx="8" fill="{{ c }}"/><rect x="{{ x + 10 }}" y="96" width="28" height="6" rx="3" fill="#b8aed0"/>
+        {% endfor %}
+      </svg>
+      <span><strong>{{ t("Warm") }}</strong>{% if theme == "warm" %} <span class="chip known">{{ t("chosen") }}</span>{% endif %}<br><small>{{ t("Bright and round, dark if your device is set to dark.") }}</small></span>
+    </a>
+    <a class="look-choice" href="?theme=leitstand"{% if theme == "leitstand" %} aria-current="true"{% endif %}>
+      <svg viewBox="0 0 240 130" aria-hidden="true">
+        <rect width="240" height="130" fill="#080d0b"/>
+        <g fill="none" stroke="#1f5a41"><circle cx="62" cy="65" r="46"/><circle cx="62" cy="65" r="30"/><circle cx="62" cy="65" r="14"/></g>
+        <path d="M62 65L62 19A46 46 0 0 1 99 38Z" fill="#3ddc97" opacity=".28"/><circle cx="82" cy="48" r="3" fill="#3ddc97"/><circle cx="45" cy="82" r="3" fill="#3ddc97"/><circle cx="36" cy="50" r="3" fill="#f5b041"/>
+        {% for y in [22, 44, 66, 88] %}
+        <rect x="124" y="{{ y }}" width="102" height="18" rx="2" fill="#0e1714"/><circle cx="133" cy="{{ y + 9 }}" r="2.6" fill="#3ddc97"/><rect x="142" y="{{ y + 6.5 }}" width="{{ [38, 30, 44, 34][loop.index0] }}" height="5" fill="#a9c1b6"/><rect x="204" y="{{ y + 6.5 }}" width="16" height="5" fill="#4d6b5f"/>
+        {% endfor %}
+      </svg>
+      <span><strong>{{ t("Control room") }}</strong>{% if theme == "leitstand" %} <span class="chip known">{{ t("chosen") }}</span>{% endif %}<br><small>{{ t("Always dark, with radar and response times.") }}</small></span>
+    </a>
+  </div>
+</section>
+
+{% if user %}
+<div class="grid3 settings">
+  <section class="form" aria-labelledby="backup-head">
+    <h2 id="backup-head">{{ t("Backup") }}</h2>
+    <p class="hint">{{ t("One file with tiles, categories, found and hidden services, scan settings and own fingerprints. Not in it: the admin password and what is set in the configuration file (e.g. .env).") }}</p>
+    <div class="buttons"><a class="btn primary" href="/settings/backup" download>{{ t("Download backup") }}</a></div>
+    <form class="load" method="post" action="/settings/backup" enctype="multipart/form-data">
+      <h3>{{ t("Load a backup") }}</h3>
+      <label>{{ t("Backup file") }}<input type="file" name="file" accept=".json,application/json" required></label>
+      <label class="check"><input type="checkbox" name="replace" value="1" required> {{ t("Replace the tiles, services and scan settings that are here now") }}</label>
+      <div class="buttons"><button class="btn" type="submit">{{ t("Load a backup") }}</button></div>
+    </form>
+  </section>
+
+  <form class="form" method="post" action="/settings/password">
+    <h2>{{ t("Change the password") }}</h2>
+    <input type="text" value="{{ user.name }}" autocomplete="username" hidden>
+    <label>{{ t("Current password") }}<input type="password" name="current" autocomplete="current-password" required></label>
+    <label>{{ t("New password") }}<input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <label>{{ t("New password again") }}<input type="password" name="password2" autocomplete="new-password" minlength="8" required></label>
+    <div class="buttons"><button class="btn primary" type="submit">{{ t("Change the password") }}</button></div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
