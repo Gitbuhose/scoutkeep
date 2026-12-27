@@ -131,6 +131,10 @@ def test_rule_needs_all_keys_of_one_entry():
         ({"id": "x", "name": "x", "match": [{"titel": "a"}]}, "unknown keys"),
         ({"id": "x", "name": "x", "match": [{"title": "("}]}, "missing \\)"),
         ({"id": "x", "name": "x", "probe": [{"body": "a"}]}, "path"),
+        ({"id": "x", "name": "x", "probe": [{"path": "api", "body": "a"}]}, "path"),
+        ({"id": "x", "name": "x", "probe": [{"path": "//other.example.com/api", "body": "a"}]}, "one /"),
+        ({"id": "x", "name": "x", "probe": [{"path": "/api\n/health", "body": "a"}]}, "control characters"),
+        ({"id": "x", "name": "x", "probe": [{"path": "/api health", "body": "a"}]}, "spaces"),
         ({"id": "x", "name": "x", "match": [{}]}, "empty"),
     ],
 )
