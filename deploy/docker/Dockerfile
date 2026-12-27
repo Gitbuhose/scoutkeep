@@ -1,5 +1,5 @@
 # Build from the repository root: docker build -f deploy/docker/Dockerfile .
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 LABEL org.opencontainers.image.title="ScoutKeep" \
       org.opencontainers.image.source="https://github.com/Gitbuhose/scoutkeep" \
