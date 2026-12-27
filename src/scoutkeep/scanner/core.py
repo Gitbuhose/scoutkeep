@@ -74,6 +74,8 @@ CHARSETS = frozenset(
         *(f"iso8859-{n}" for n in (*range(2, 12), *range(13, 17))),
     )
 )  # fmt: skip
+# Names browsers know that not every Python version does.
+CHARSET_NAMES = {"windows-31j": "cp932", "x-sjis": "cp932", "windows-874": "cp874"}
 
 
 @dataclass
@@ -210,7 +212,7 @@ def _decode(raw: bytes, content_type: str) -> str:
     declares nothing and is not UTF-8 is Windows-1252, too."""
     declared = _charset(raw, content_type)
     try:
-        enc = codecs.lookup(declared).name if declared else None
+        enc = codecs.lookup(CHARSET_NAMES.get(declared.lower(), declared)).name if declared else None
     except LookupError:
         enc = None
     if enc not in CHARSETS:

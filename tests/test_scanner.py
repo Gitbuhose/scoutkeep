@@ -459,6 +459,7 @@ def test_tags_are_found_as_before():
 def test_character_sets_browsers_know_under_other_names():
     raw = "<title>設定①</title>".encode("cp932")
     assert extract_title(_decode(raw, "text/html; charset=Windows-31J")) == "設定①"
+    assert _decode("ราคา".encode("cp874"), "text/html; charset=windows-874") == "ราคา"
     raw = "<title>한글</title>".encode("cp949")
     assert extract_title(_decode(raw, "text/html; charset=cp949")) == "한글"
 
