@@ -1,0 +1,24 @@
+# Updates as pull requests, once a month and bundled, so that they do not get in the way: one for the
+# Python packages in uv.lock, one for the actions in the workflows, one for the base image.
+# Not seen by Dependabot: the JavaScript in src/scoutkeep/web/static/vendor (htmx, SortableJS) are
+# plain files; look for new versions by hand when one of these pull requests comes in.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /deploy/docker
+    schedule:
+      interval: monthly

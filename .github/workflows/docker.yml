@@ -26,6 +26,10 @@ on:
       - src/scoutkeep/scanner/cli.py
       - src/scoutkeep/scanner/core.py
 
+# The jobs only read the repository.
+permissions:
+  contents: read
+
 # A new push to a pull request stops the run of the previous one; runs on main are never stopped.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}

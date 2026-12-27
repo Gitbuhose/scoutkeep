@@ -16,9 +16,11 @@ services:
     command: scoutkeep-both
     restart: unless-stopped
     stop_grace_period: 30s   # a running scan is stopped cleanly
+    # mem_limit: 512m   # optional upper limit for the container; beyond it Docker restarts ScoutKeep
     environment:
       SCOUTKEEP_TIMEZONE: UTC   # <- for example Europe/Berlin
       # SCOUTKEEP_THEME: leitstand   # default look, dark; all settings: README, "Settings"
+      # SCOUTKEEP_ALLOWED_HOSTS: scout.example.com   # the name the UI is opened under, if not the IP address
     volumes:
       - ./data:/var/lib/scoutkeep   # a local disk, not NFS/CIFS (SQLite)
     ports:

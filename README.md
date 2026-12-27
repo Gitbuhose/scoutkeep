@@ -156,6 +156,8 @@ all optional. These are the usual ones, the rest is in
 | `SCOUTKEEP_DATABASE_URL` | SQLite in the data dir | `mysql+pymysql://user:password@host/scoutkeep` |
 | `SCOUTKEEP_WEB_PORT` | `8080` | |
 | `SCOUTKEEP_TRUSTED_PROXIES` | `127.0.0.1` | reverse proxy whose `X-Forwarded-*` headers count |
+| `SCOUTKEEP_ALLOWED_HOSTS` | empty | host names the UI is opened under, e.g. `scout.example.com`; see below |
+| `SCOUTKEEP_FRAME_ANCESTORS` | empty | pages that may show ScoutKeep in a frame, e.g. `https://home.example.com` |
 | `SCOUTKEEP_SCAN_INTERVAL` | `3600` | full scan, seconds (0 = only by hand) |
 | `SCOUTKEEP_STATUS_INTERVAL` | `60` | status check of the tiles, seconds |
 | `SCOUTKEEP_PUBLIC_DASHBOARD` | `true` | dashboard without login |
@@ -171,6 +173,23 @@ Scan ranges, exclusions, ports, parallelism and rate limit are set in the UI und
   another origin are refused. If the proxy runs on another host or in another container, set
   `SCOUTKEEP_TRUSTED_PROXIES` to its address. Otherwise all browsers look like one client to the brake on
   wrong passwords (after 5 in a row up to 60 s wait), and the login cookie is not marked `Secure`.
+- Host names: ScoutKeep answers under its IP address and under names that exist only in your network
+  (one word like `scoutkeep`, or ending in `.local`, `.lan`, `.internal`, `.home.arpa`). Under any other
+  name, for example behind a reverse proxy, it answers only if the name is listed:
+  `SCOUTKEEP_ALLOWED_HOSTS=scout.example.com` (several separated by commas; `.example.com` means every
+  name under it; `*` turns the check off). Without that the browser gets a short text that names the
+  setting, and the log names the refused name once. This keeps a web page from elsewhere from reading
+  your dashboard through a name of its own that points to ScoutKeep.
+- Frames: no other page may show ScoutKeep inside a frame, unless it is named:
+  `SCOUTKEEP_FRAME_ANCESTORS=https://home.example.com` (for example a panel in a home automation UI;
+  several separated by commas). Name only pages you trust: in a frame of a page under the same domain
+  or the same IP address the admin stays logged in; in a frame of another site browsers do not send
+  the login cookie, and the dashboard appears as without login.
+- Requests are limited to 1 MiB (a backup file of the admin: 64 MiB), and at most 200 browser tabs can
+  follow the live updates at once, 50 from one address. If a reverse proxy in front has its own limit
+  for uploads, a large backup file has to fit there too. The container can be given a memory limit as
+  well, see the comment in `docker-compose.yml`.
+- Logging out ends that login on the server too; a new password ends all logins.
 
 Library icons come from [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons)
 (Apache-2.0). The web process fetches an icon the first time it is shown and keeps it in
@@ -184,6 +203,10 @@ password there, choose the file under *Settings* and load it. It replaces the ti
 settings that are there (and own fingerprints with the same file name) and starts a scan, unless the
 interval scan is off; a damaged file or one of a newer version is refused before anything changes. The
 file does not depend on the database (SQLite or MySQL), and later versions read it.
+
+Before a backup replaces anything, ScoutKeep keeps what was there as a backup file of the same kind in
+the folder `backups` of the data directory (`before-restore-<date>-<time>.json`, the last five). If the
+wrong file was loaded, load that one to get everything back.
 
 Not in the file: the admin password, the scan history, and what is set outside the UI (`.env` or
 `config.env`); keep a copy of that yourself. The file holds addresses of your network, so do not publish it.
@@ -374,6 +397,27 @@ Hinter einem Reverse Proxy: den `Host`-Header durchreichen oder `X-Forwarded-Hos
 Formulare abgelehnt. Läuft der Proxy auf einem anderen Host oder in einem anderen Container, dessen Adresse
 in `SCOUTKEEP_TRUSTED_PROXIES` eintragen.
 
+Hostnamen: ScoutKeep antwortet unter seiner IP-Adresse und unter Namen, die es nur im eigenen Netz gibt
+(ein Wort wie `scoutkeep` oder mit der Endung `.local`, `.lan`, `.internal`, `.home.arpa`). Unter jedem
+anderen Namen, etwa hinter einem Reverse Proxy, nur, wenn der Name eingetragen ist:
+`SCOUTKEEP_ALLOWED_HOSTS=scout.example.com` (mehrere mit Komma getrennt; `.example.com` steht für alle
+Namen darunter; `*` schaltet die Prüfung ab). Sonst zeigt der Browser einen kurzen Text, der die
+Einstellung nennt, und im Log steht der abgelehnte Name einmal. So kann keine fremde Webseite das
+Dashboard über einen eigenen Namen lesen, der auf ScoutKeep zeigt.
+
+Frames: Keine andere Seite darf ScoutKeep in einem Frame zeigen, außer sie ist eingetragen:
+`SCOUTKEEP_FRAME_ANCESTORS=https://home.example.com` (zum Beispiel ein Panel in einer
+Hausautomations-Oberfläche; mehrere mit Komma getrennt). Nur Seiten eintragen, denen du vertraust: In
+einem Frame einer Seite unter derselben Domain oder derselben IP-Adresse bleibt der Admin angemeldet; in
+einem Frame einer fremden Seite schicken Browser das Anmelde-Cookie nicht mit, dort erscheint das
+Dashboard wie ohne Anmeldung.
+
+Anfragen sind auf 1 MiB begrenzt (eine Backup-Datei des Admins: 64 MiB), und höchstens 200 Browser-Tabs
+können den Live-Aktualisierungen gleichzeitig folgen, 50 von einer Adresse. Hat ein Reverse Proxy davor
+eine eigene Grenze für Uploads, muss eine große Backup-Datei auch dort durchpassen. Der Container kann
+zusätzlich eine Speichergrenze bekommen, siehe Kommentar in `docker-compose.yml`. Abmelden beendet die
+Anmeldung auch auf dem Server, ein neues Passwort beendet alle Anmeldungen.
+
 ### Backup
 
 *Einstellungen* → *Backup herunterladen* liefert eine JSON-Datei mit Kacheln, Kategorien, gefundenen (auch
@@ -382,6 +426,10 @@ zuerst das Admin-Passwort festlegen, dann die Datei unter *Einstellungen* auswä
 ersetzt die Kacheln, Dienste und Scan-Einstellungen, die dort sind (und eigene Fingerabdrücke mit
 demselben Dateinamen), und startet einen Scan, wenn der Intervall-Scan nicht abgeschaltet ist. Eine
 beschädigte Datei oder eine aus einer neueren Version wird abgelehnt, bevor sich etwas ändert.
+
+Bevor ein Backup etwas ersetzt, hebt ScoutKeep den bisherigen Stand als Backup-Datei derselben Art im
+Ordner `backups` des Datenverzeichnisses auf (`before-restore-<Datum>-<Zeit>.json`, die letzten fünf).
+War es die falsche Datei, bringt das Einspielen dieser Datei alles zurück.
 
 Nicht in der Datei: das Admin-Passwort, der Scan-Verlauf und alles, was außerhalb der Oberfläche
 eingestellt ist (`.env` oder `config.env`); davon selbst eine Kopie aufheben. Die Datei enthält Adressen
