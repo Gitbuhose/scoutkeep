@@ -2,6 +2,9 @@
 #   latest      every merge to main that changes what the image is built from
 #   sha-<7>     the same image under its commit, to go back to an older one
 #   1.2.3       a git tag v1.2.3
+# "latest" is also built again every Monday without a change in ScoutKeep, so that it carries the
+# current base image and its fixes. (GitHub stops scheduled runs after 60 days without any activity in
+# the repository; a push starts them again.)
 # Only runs while the repository is public: as long as it is private, nothing leaves it.
 # After the very first run, look at the package's settings on GitHub: its visibility has to be "public".
 name: Image
@@ -20,6 +23,8 @@ on:
       - src/**
       - deploy/constraints.py
       - deploy/docker/Dockerfile
+  schedule:
+    - cron: "23 3 * * 1"   # Mondays, 03:23 UTC
   workflow_dispatch:
 
 # One after the other, so that "latest" is never an older commit than before.
@@ -47,13 +52,24 @@ jobs:
       - name: Push
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Asked again here: a scheduled run does not say in its event whether the repository is
+          # private, so the check at the top of the job does not hold for it (it then builds, but
+          # nothing leaves).
+          private="$(gh api "repos/$GITHUB_REPOSITORY" --jq .private || echo unknown)"
+          if [ "$private" != "false" ]; then
+            echo "The repository is not public (private: $private): nothing is pushed."
+            exit 0
+          fi
           image="${IMAGE,,}"   # image names are lower case
           tags="sha-${GITHUB_SHA::7}"
           case "$GITHUB_REF" in
             refs/heads/main) tags="$tags latest" ;;
             refs/tags/v*) tags="$tags ${GITHUB_REF_NAME#v}" ;;
           esac
+          # the weekly rebuild: only "latest" moves, sha-<7> stays the image built from that commit
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then tags="latest"; fi
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for tag in $tags; do
             docker tag scoutkeep:local "$image:$tag"

@@ -21,6 +21,7 @@ import logging
 import re
 import ssl
 import time
+import zlib
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
@@ -52,11 +53,29 @@ PROBE_GAP_SLOW = 10.0
 MAX_CONCURRENCY = 256  # stays well below the usual limit of 1024 open files
 USER_AGENT = "ScoutKeep (service discovery; self-hosted)"
 
-TITLE = re.compile(r"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
-LINK = re.compile(rb"<link\b[^>]*>", re.IGNORECASE)
-ATTR = re.compile(rb"""([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
+# A page comes from any device in the network, so reading it must take time in proportion to its
+# size, whatever it holds: the expressions below cannot be made to try again and again from every
+# position (a name starts only where no name is running, the opening tag of the title is short), and
+# tags are found without an expression at all (see _tags). The worker has one thread for all pages.
+TITLE_OPEN = re.compile(r"<title\b[^>]{0,300}>", re.IGNORECASE)
+TITLE_CLOSE = re.compile(r"</title\s*>", re.IGNORECASE)
+ATTR = re.compile(rb"""(?<![a-zA-Z-])([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
 CHARSET = re.compile(r"""charset\s*=\s*["']?([\w:.-]+)""", re.IGNORECASE)
-META = re.compile(rb"<meta\b[^>]*>", re.IGNORECASE)
+MAX_TAG = 128 * 1024  # a <link> with a whole icon as data: address fits
+# What a page may declare as its character set: the ones browsers know. Python has more codecs under
+# that name ("punycode", "hex", "idna" ...); they are no character sets, and one of them takes time
+# with the square of the size.
+CHARSETS = frozenset(
+    codecs.lookup(name).name
+    for name in (
+        "utf-8", "ascii", "latin-1", "utf-16", "utf-16-le", "utf-16-be", "cp866", "cp874", "koi8-r", "koi8-u",
+        "mac-roman", "mac-cyrillic", "gbk", "gb18030", "gb2312", "big5", "euc-jp", "iso2022-jp", "shift_jis",
+        "euc-kr", "cp932", "cp949", "big5hkscs", "tis-620", *(f"cp125{n}" for n in range(9)),
+        *(f"iso8859-{n}" for n in (*range(2, 12), *range(13, 17))),
+    )
+)  # fmt: skip
+# Names browsers know that not every Python version does.
+CHARSET_NAMES = {"windows-31j": "cp932", "x-sjis": "cp932", "windows-874": "cp874"}
 
 
 @dataclass
@@ -151,11 +170,33 @@ def _attrs(tag: bytes) -> dict[str, str]:
     }
 
 
+def _tags(raw: bytes, name: bytes) -> Iterator[bytes]:
+    """The <name ...> tags of a page in page order, each at most MAX_TAG bytes long."""
+    low = raw.lower()  # bytes: only ASCII letters change, every position stays
+    opener = b"<" + name
+    start, close = 0, -1
+    while True:
+        start = low.find(opener, start)
+        if start < 0:
+            return
+        after = start + len(opener)
+        if close < after:
+            close = low.find(b">", after)
+            if close < 0:
+                return
+        follows = low[after : after + 1]
+        if close - start < MAX_TAG and not (follows.isalnum() or follows == b"_"):  # not <linked ...>
+            yield raw[start : close + 1]
+            start = close + 1
+        else:
+            start = after
+
+
 def _charset(raw: bytes, content_type: str) -> str | None:
     """The declared character set: Content-Type first, then a <meta> at the start of the page."""
     if m := CHARSET.search(content_type):
         return m.group(1)
-    for tag in META.findall(raw[:4096]):
+    for tag in _tags(raw[:4096], b"meta"):
         attrs = _attrs(tag)
         found = attrs.get("charset", "").strip()
         if not found and attrs.get("http-equiv", "").lower() == "content-type":
@@ -171,8 +212,10 @@ def _decode(raw: bytes, content_type: str) -> str:
     declares nothing and is not UTF-8 is Windows-1252, too."""
     declared = _charset(raw, content_type)
     try:
-        enc = codecs.lookup(declared).name if declared else None
+        enc = codecs.lookup(CHARSET_NAMES.get(declared.lower(), declared)).name if declared else None
     except LookupError:
+        enc = None
+    if enc not in CHARSETS:
         enc = None
     if enc in ("iso8859-1", "ascii"):
         enc = "cp1252"
@@ -191,10 +234,11 @@ def _decode(raw: bytes, content_type: str) -> str:
 
 
 def extract_title(page: str) -> str | None:
-    m = TITLE.search(page)
-    if not m:
+    opening = TITLE_OPEN.search(page)
+    closing = TITLE_CLOSE.search(page, opening.end()) if opening else None
+    if not closing:
         return None
-    text = html.unescape(m.group(1))
+    text = html.unescape(page[opening.end() : closing.start()][:4096])
     text = " ".join(text.split())
     return text[:255] or None
 
@@ -202,13 +246,16 @@ def extract_title(page: str) -> str | None:
 def icon_links(raw: bytes) -> list[str]:
     """hrefs of <link rel="icon" ...> in page order; "apple-touch-icon" last, "mask-icon" never."""
     found: list[tuple[int, str]] = []
-    for tag in LINK.findall(raw):
+    for tag in _tags(raw, b"link"):
         attrs = _attrs(tag)
         rel = attrs.get("rel", "").lower().split()
         href = attrs.get("href", "").strip()
         if not href or "icon" not in " ".join(rel) or "mask-icon" in rel:
             continue
-        found.append((1 if "apple-touch-icon" in rel else 0, html.unescape(href)))
+        try:
+            found.append((1 if "apple-touch-icon" in rel else 0, html.unescape(href)))
+        except ValueError:  # "&#" with thousands of digits: no address, and no reason to lose the page
+            continue
     return [href for _, href in sorted(found, key=lambda x: x[0])]
 
 
@@ -247,19 +294,61 @@ def _client(timeout: float) -> httpx.AsyncClient:
         verify=ctx,
         trust_env=False,
         timeout=httpx.Timeout(timeout * 3, connect=timeout * 2),
-        headers={"user-agent": USER_AGENT, "accept": "text/html,*/*;q=0.8"},
+        # no other encodings than those _get unpacks itself
+        headers={
+            "user-agent": USER_AGENT,
+            "accept": "text/html,*/*;q=0.8",
+            "accept-encoding": "gzip, deflate",
+        },
         follow_redirects=False,
     )
 
 
+class _Unpacker:
+    """Unpacks a gzip or deflate body piece by piece, and never more than asked for."""
+
+    def __init__(self, encoding: str):
+        # "deflate" should have a zlib header around it; old servers and devices send it without.
+        # Which of the two it is shows with the first two bytes, so they are waited for.
+        self.z = None if encoding == "deflate" else zlib.decompressobj(wbits=31)
+        self.head = b""
+
+    @property
+    def done(self) -> bool:
+        """The packed data has ended; what follows does not belong to the page."""
+        return self.z is not None and self.z.eof
+
+    def feed(self, chunk: bytes, room: int) -> bytes:
+        if self.z is not None:
+            return self.z.decompress(chunk, room)
+        self.head += chunk
+        if len(self.head) < 2:
+            return b""
+        try:
+            self.z = zlib.decompressobj(wbits=15)
+            return self.z.decompress(self.head, room)
+        except zlib.error:
+            self.z = zlib.decompressobj(wbits=-15)
+            return self.z.decompress(self.head, room)
+
+
 async def _get(client: httpx.AsyncClient, url: str, limit: int = BODY_LIMIT) -> tuple[httpx.Response, bytes]:
+    """The first `limit` bytes of the body. A packed body is unpacked here and only up to the limit:
+    a few kilobytes on the wire can stand for gigabytes."""
     async with client.stream("GET", url) as resp:
+        encoding = resp.headers.get("content-encoding", "").strip().lower()
+        unpack = _Unpacker(encoding) if encoding in ("gzip", "x-gzip", "deflate") else None
         chunks: list[bytes] = []
         size = 0
-        async for chunk in resp.aiter_bytes():
+        async for chunk in resp.aiter_raw():
+            if unpack is not None:
+                try:
+                    chunk = unpack.feed(chunk, limit - size)
+                except zlib.error:  # not what the header says: take what was readable
+                    break
             chunks.append(chunk)
             size += len(chunk)
-            if size >= limit:
+            if size >= limit or (unpack is not None and unpack.done):
                 break
         return resp, b"".join(chunks)[:limit]
 
@@ -289,13 +378,13 @@ async def fetch_http(client: httpx.AsyncClient, host: str, port: int) -> HttpInf
             loc = resp.headers.get("location")
             if not (resp.is_redirect and loc):
                 break
-            target = urljoin(str(resp.url), loc)
-            first_redirect = first_redirect or target
-            if not same_host(target, host):
-                break
-            try:
+            try:  # ValueError, InvalidURL: an address that is none; the page before it stays
+                target = urljoin(str(resp.url), loc)
+                first_redirect = first_redirect or target
+                if not same_host(target, host):
+                    break
                 resp, raw = await _get(client, target)
-            except (httpx.HTTPError, ssl.SSLError, OSError):
+            except (httpx.HTTPError, httpx.InvalidURL, ssl.SSLError, OSError, ValueError):
                 break
         headers = {k.lower(): v for k, v in resp.headers.items()}
         page = _decode(raw, headers.get("content-type", ""))
@@ -315,21 +404,18 @@ async def fetch_http(client: httpx.AsyncClient, host: str, port: int) -> HttpInf
 
 
 async def fetch_favicon(client: httpx.AsyncClient, info: HttpInfo, raw: bytes, host: str) -> None:
-    candidates = [urljoin(info.url, href) for href in icon_links(raw)] + [urljoin(info.url, "/favicon.ico")]
-    for url in candidates[:4]:
+    for href in [*icon_links(raw), "/favicon.ico"][:4]:
         data: bytes | None = None
-        if url.startswith("data:image/") and ";base64," in url:
-            try:
+        try:  # ValueError, InvalidURL: an address that is none; the next one is tried
+            url = urljoin(info.url, href)
+            if url.startswith("data:image/") and ";base64," in url:
                 data = base64.b64decode(url.split(",", 1)[1], validate=False)
-            except ValueError:
-                continue
-        elif urlsplit(url).scheme in ("http", "https") and same_host(url, host):
-            try:
+            elif urlsplit(url).scheme in ("http", "https") and same_host(url, host):
                 resp, data = await _get(client, url, FAVICON_LIMIT + 1)
-            except (httpx.HTTPError, ssl.SSLError, OSError):
-                continue
-            if resp.status_code != 200:
-                continue
+                if resp.status_code != 200:
+                    continue
+        except (httpx.HTTPError, httpx.InvalidURL, ssl.SSLError, OSError, ValueError):
+            continue
         if not data or len(data) > FAVICON_LIMIT:
             continue
         kind = sniff_image(data)
@@ -362,11 +448,12 @@ async def probe(
             if stop is not None and stop.is_set():
                 return None, False
         try:
-            resp, raw = await asyncio.wait_for(_get(client, urljoin(base, rule.path)), PROBE_DEADLINE)
+            # not urljoin: a path could name another host (//other/...), see fingerprints._rule
+            resp, raw = await asyncio.wait_for(_get(client, base.rstrip("/") + rule.path), PROBE_DEADLINE)
         except TimeoutError:
             log.info("%s: probe %s took longer than %s s, no more probes", base, rule.path, PROBE_DEADLINE)
             return None, True
-        except (httpx.HTTPError, ssl.SSLError, OSError):
+        except (httpx.HTTPError, httpx.InvalidURL, ssl.SSLError, OSError):
             continue
         headers = {k.lower(): v for k, v in resp.headers.items()}
         body = _decode(raw, headers.get("content-type", ""))

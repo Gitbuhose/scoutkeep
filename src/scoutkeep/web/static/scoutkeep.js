@@ -349,6 +349,27 @@
     mark();
   }
 
+  // An icon that does not load shows the initials instead. Done here and not in an onerror attribute:
+  // the pages allow no inline script (Content-Security-Policy).
+  function setupIcons() {
+    function letters(img) {
+      if (img.dataset.letters === undefined || !img.parentNode) return;
+      img.parentNode.classList.remove("img");
+      img.replaceWith(document.createTextNode(img.dataset.letters));
+    }
+    // "error" does not bubble, but it can be caught on the way down; that also covers parts loaded later
+    document.addEventListener("error", function (e) {
+      if (e.target && e.target.tagName === "IMG") letters(e.target);
+    }, true);
+    // Pictures that failed before this script ran. A loaded SVG may report no width either, so ask again.
+    document.querySelectorAll("img[data-letters]").forEach(function (img) {
+      if (!img.complete || img.naturalWidth > 0 || !img.getAttribute("src")) return;
+      var probe = new Image();
+      probe.onerror = function () { letters(img); };
+      probe.src = img.src;
+    });
+  }
+
   function setupToast() {
     var t = document.querySelector("[data-autohide]");
     if (!t) return;
@@ -361,6 +382,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
+    setupIcons();
     connectEvents();
     setupCatTabs();
     setupFinder();

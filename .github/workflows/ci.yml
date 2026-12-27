@@ -8,6 +8,10 @@ on:
     branches: [main]
   pull_request:
 
+# The jobs only read the repository.
+permissions:
+  contents: read
+
 # A new push to a pull request stops the run of the previous one; runs on main are never stopped.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -40,7 +44,7 @@ jobs:
           /tmp/wheel-venv/bin/scoutkeep-migrate
           /tmp/wheel-venv/bin/scoutkeep-web & sleep 5
           curl -fsS http://127.0.0.1:18080/healthz
-          curl -fsS http://127.0.0.1:18080/static/vendor/htmx-2.0.4.min.js -o /dev/null
+          curl -fsS http://127.0.0.1:18080/static/vendor/htmx-2.0.11.min.js -o /dev/null
           curl -fsS http://127.0.0.1:18080/static/vendor/sortable-1.15.7.min.js -o /dev/null
           /tmp/wheel-venv/bin/python -c "from scoutkeep.scanner import fingerprints as f; assert len(f.load(f.SHIPPED)) >= 20"
           # A page the shipped fingerprints recognise at once: an unknown one gets every probe, paced on

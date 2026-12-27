@@ -102,8 +102,11 @@ def _rule(d: object, where: str, probe: bool) -> Rule:
         r.header = {str(k).lower(): _rx(v, f"{where}.header.{k}") for k, v in d["header"].items()}
     if probe:
         path = d.get("path")
-        if not isinstance(path, str) or not path.startswith("/"):
-            raise ValueError(f"{where}.path: expected a path starting with /")
+        if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+            # "//name/..." would be another host: probes only go to the service that was found
+            raise ValueError(f"{where}.path: expected a path starting with one /")
+        if any(c.isspace() or not c.isprintable() for c in path):
+            raise ValueError(f"{where}.path: spaces and control characters are not allowed")
         r.path, r.status = path, int(d.get("status", 200))
     elif not set(d) & KEYS:
         raise ValueError(f"{where}: empty rule")

@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     # Address(es) of a reverse proxy, comma separated: only from there are X-Forwarded-For and
     # X-Forwarded-Proto believed (client address for the login throttle, https for the login cookie).
     trusted_proxies: str = "127.0.0.1"
+    # Host names under which the UI is opened, separated by commas, e.g. scout.example.com;
+    # .example.com means every name under it, * turns the check off. Not needed for IP addresses and
+    # for names that exist only locally (one word, .local, .lan, .internal, .home.arpa).
+    allowed_hosts: str = ""
+    # Pages that may show ScoutKeep in a frame, e.g. https://home.example.com (several separated by
+    # commas). Empty: none.
+    frame_ancestors: str = ""
 
     # Full range scan and the more frequent status check of known services, in seconds.
     scan_interval: int = 3600

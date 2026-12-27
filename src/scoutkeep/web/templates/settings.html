@@ -42,6 +42,7 @@
       <h3>{{ t("Load a backup") }}</h3>
       <label>{{ t("Backup file") }}<input type="file" name="file" accept=".json,application/json" required></label>
       <label class="check"><input type="checkbox" name="replace" value="1" required> {{ t("Replace the tiles, services and scan settings that are here now") }}</label>
+      <p class="hint">{{ t("What is here now is kept first: as a backup file in the folder backups of the data directory (the last five).") }}</p>
       <div class="buttons"><button class="btn" type="submit">{{ t("Load a backup") }}</button></div>
     </form>
   </section>

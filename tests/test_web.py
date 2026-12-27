@@ -400,7 +400,7 @@ def test_parts(admin):
 def test_static_files():
     with client() as c:
         for path in (
-            "/static/vendor/htmx-2.0.4.min.js",
+            "/static/vendor/htmx-2.0.11.min.js",
             "/static/vendor/sortable-1.15.7.min.js",
             "/static/vendor/nunito-latin-wght.woff2",
             "/static/scoutkeep.css",
@@ -1246,7 +1246,7 @@ def test_client_address_behind_a_trusted_proxy(monkeypatch):
 
 def error_of(r) -> str:
     assert r.status_code == 303 and "error=" in r.headers["location"], r.headers.get("location")
-    return unquote(r.headers["location"].split("error=")[1])
+    return unquote(r.headers["location"].split("error=")[1].split("&es=")[0])
 
 
 def test_look_can_be_chosen_without_login_on_a_private_dashboard(monkeypatch, admin):
@@ -1290,9 +1290,8 @@ def test_change_password_refused(admin):
     assert error_of(change_password(admin, new="short")) == "The password needs at least 8 characters."
     with db.session() as s:
         assert auth.authenticate(s, "admin", PASSWORD)
-    assert "Das bisherige Passwort stimmt nicht." in (
-        admin.get("/settings?lang=de&error=The current password is wrong.").text
-    )
+    shown = change_password(admin, current="wrong").headers["location"] + "&lang=de"
+    assert "Das bisherige Passwort stimmt nicht." in admin.get(shown).text
     admin.post("/logout")
     r = change_password(admin)
     assert r.headers["location"] == "/login?next=/"  # not the address of the form, that is no page

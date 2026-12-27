@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import ssl
 import time
+import tracemalloc
+import zlib
 
 import pytest
 
 from scoutkeep.scanner import cli
 from scoutkeep.scanner import fingerprints as fpmod
 from scoutkeep.scanner.core import (
+    BODY_LIMIT,
+    MAX_TAG,
     RateLimiter,
     _decode,
+    _tags,
+    _Unpacker,
     extract_title,
     icon_links,
     scan,
@@ -379,3 +386,174 @@ def test_devices_that_only_speak_old_tls_are_read(http_server, tls_context, vers
     port = http_server({"/": (200, {}, page("Old switch"))}, tls=tls_context)
     f = run(["127.0.0.1"], [port], [], rate=0).findings[0]
     assert f.scheme == "https" and f.http.title == "Old switch"
+
+
+# --- pages that are built to cost time or memory ------------------------------------------------
+
+
+# Every device in the network can answer with such a page, and the worker reads all pages in one
+# thread: with the expressions of 0.1.0 the first of these took minutes, the heartbeat stood still.
+def link(inside: bytes, size: int) -> bytes:
+    """One <link> tag of `size` bytes, filled with `inside` again and again."""
+    return b"<link " + (inside * (size // len(inside)))[: size - 7] + b">"
+
+
+HOSTILE = {
+    "a link of one long name, larger than any tag is read": link(b"a", BODY_LIMIT),
+    "a link of one long name": link(b"a", MAX_TAG - 1),
+    "a link of names without values": link(b"a ", MAX_TAG - 1),
+    "a link of open quotes": link(b'a="', MAX_TAG - 1),
+    "a link of spaces": link(b" ", MAX_TAG - 1),
+    "two links of long names": link(b"a", MAX_TAG - 1) * 2,
+    "links that never end": b"<link " * (BODY_LIMIT // 6),
+    "links that end with the page": b"<link " * (BODY_LIMIT // 6 - 1) + b">",
+    "titles that never end": b"<title>" * (BODY_LIMIT // 7),
+    "titles without a bracket": b"<title " * (BODY_LIMIT // 7),
+    "end of the title without a bracket": b"<title>x" + b"</title " * (BODY_LIMIT // 8 - 1),
+    "a title of entities": b"<title>" + b"&amp" * (BODY_LIMIT // 4 - 4) + b"</title>",
+    "meta tags without end": b"<meta " * (BODY_LIMIT // 6),
+    # Python has codecs under names no browser knows as a character set; this one is slow
+    "a page that says it is punycode": b"<meta charset=punycode>-" + b"1" * (BODY_LIMIT - 24),
+}
+
+
+@pytest.mark.parametrize("shape", HOSTILE)
+def test_a_page_built_to_cost_time_is_read_in_the_time_of_any_page(shape):
+    raw = HOSTILE[shape]
+    assert len(raw) <= BODY_LIMIT  # so a real page can look like this
+    start = time.perf_counter()
+    icon_links(raw)
+    text = _decode(raw, "text/html")
+    extract_title(text)
+    fpmod.match_passive(FPS, None, {}, text)
+    assert time.perf_counter() - start < 2  # measured: below 0.1 s
+
+
+def test_tags_are_found_as_before():
+    assert list(_tags(b'<LINK a=1><linked b=2><link\nc="3>4"><link', b"link")) == [
+        b"<LINK a=1>",
+        b'<link\nc="3>',
+    ]
+    assert list(_tags(b"<link/><link>", b"link")) == [b"<link/>", b"<link>"]
+    assert list(_tags(b"no tags here", b"link")) == []
+    # an icon inside the page (a data: address) may be large; what is larger than any icon is left out
+    icon = b'<link rel="icon" href="data:image/png;base64,' + b"A" * 80_000 + b'">'
+    assert icon_links(b"<head>" + icon + b"</head>") == ["data:image/png;base64," + "A" * 80_000]
+    huge = b'<link rel="icon" href="' + b"A" * MAX_TAG + b'">'
+    assert icon_links(huge + b'<link rel="icon" href="/real.png">') == ["/real.png"]
+    # names that only end like an attribute do not count
+    assert icon_links(b'<link data-rel="icon" data-href="/no.png" rel="icon" href="/yes.png">') == [
+        "/yes.png"
+    ]
+    assert extract_title("<title>a</title><title>b</title>") == "a"
+    assert extract_title("<titles>a</titles><title>b</title >") == "b"
+    assert extract_title("<title>never closed") is None
+    # a character number with thousands of digits is none (Python refuses to read it)
+    endless = "&#" + "9" * 5000 + ";"
+    assert extract_title(f"<title>{endless}</title>") == "\ufffd"  # of what is looked at of a title
+    assert icon_links(f'<link rel="icon" href="{endless}"><link rel="icon" href="/ok.png">'.encode()) == [
+        "/ok.png"
+    ]
+
+
+def test_character_sets_browsers_know_under_other_names():
+    raw = "<title>設定①</title>".encode("cp932")
+    assert extract_title(_decode(raw, "text/html; charset=Windows-31J")) == "設定①"
+    assert _decode("ราคา".encode("cp874"), "text/html; charset=windows-874") == "ราคา"
+    raw = "<title>한글</title>".encode("cp949")
+    assert extract_title(_decode(raw, "text/html; charset=cp949")) == "한글"
+
+
+@pytest.mark.parametrize("charset", ["punycode", "hex", "idna", "rot13", "unicode_escape", "undefined"])
+def test_only_character_sets_are_taken_from_the_page(charset):
+    raw = "<title>Grüße</title>".encode()
+    assert _decode(raw, f"text/html; charset={charset}") == "<title>Grüße</title>"
+    assert _decode(b"<meta charset=" + charset.encode() + b">" + raw, "text/html").endswith("Grüße</title>")
+
+
+def packed_page(method: str) -> tuple[bytes, dict[str, str]]:
+    """A page of 64 MiB that is 64 kB on the wire. "raw": deflate without the zlib header around it,
+    which old servers and devices send under the name deflate."""
+    body = page("Grafana") + b" " * (64 * 1024 * 1024)
+    if method == "gzip":
+        packed = gzip.compress(body, 6)
+    else:
+        pack = zlib.compressobj(6, zlib.DEFLATED, -15 if method == "raw" else 15)
+        packed = pack.compress(body) + pack.flush()
+    assert len(packed) < 100_000
+    return packed, {"content-encoding": "gzip" if method == "gzip" else "deflate"}
+
+
+@pytest.mark.parametrize("method", ["gzip", "deflate", "raw"])
+def test_a_packed_page_is_unpacked_only_up_to_the_limit(http_server, method):
+    packed, headers = packed_page(method)
+    port = http_server({"/": (200, headers, packed)})
+    tracemalloc.start()
+    try:
+        f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert (f.http.title, f.fingerprint.id) == ("Grafana", "grafana")
+    assert peak < 16 * 1024 * 1024  # 0.1.0 unpacked all of it: 64 MiB and more
+
+
+def test_what_follows_a_packed_page_is_not_read(http_server):
+    """Bytes after the end of the packed data are no page; reading them would go on for megabytes."""
+    packed = gzip.compress(page("Grafana")) + b"\0" * (8 * 1024 * 1024)
+    port = http_server({"/": (200, {"content-encoding": "gzip"}, packed)})
+    tracemalloc.start()
+    try:
+        f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert f.http.title == "Grafana" and peak < 4 * 1024 * 1024
+
+
+@pytest.mark.parametrize("first", [1, 2, 5])
+@pytest.mark.parametrize("wbits", [15, -15])
+def test_deflate_with_and_without_header_whatever_the_first_piece(first, wbits):
+    pack = zlib.compressobj(6, zlib.DEFLATED, wbits)
+    packed = pack.compress(page("Old box") * 50) + pack.flush()
+    unpack = _Unpacker("deflate")
+    out = unpack.feed(packed[:first], 10**6) + unpack.feed(packed[first:], 10**6)
+    assert out == page("Old box") * 50 and unpack.done
+    assert _Unpacker("deflate").feed(packed, 100) == (page("Old box") * 50)[:100]  # never more than asked
+
+
+def test_addresses_that_are_none_do_not_lose_the_page(http_server):
+    bad = '<link rel="icon" href="//[x/i.png"><link rel="icon" href="/a\x01b.png">'
+    bad += '<link rel="icon" href="/' + "a" * 70_000 + '"><link rel="icon" href="/ok.png">'
+    port = http_server({"/": (200, {}, page("Grafana", bad)), "/ok.png": (200, {}, PNG)})
+    f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+    assert (f.http.title, f.http.favicon) == ("Grafana", PNG)
+    # and a redirect to nowhere: the page that sent it stays
+    port = http_server({"/": (302, {"location": "//[x/"}, page("Moved"))})
+    f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+    assert (f.http.status, f.http.title) == (302, "Moved")
+
+
+def test_a_page_that_is_not_packed_as_it_says_is_still_a_finding(http_server):
+    port = http_server(
+        {
+            "/": (200, {"content-encoding": "gzip"}, page("Plain after all")),
+            "/favicon.ico": (200, {"content-encoding": "gzip"}, gzip.compress(PNG)),
+        }
+    )
+    f = run(["127.0.0.1"], [port], FPS, rate=0).findings[0]
+    assert f.http.status == 200 and f.http.title is None
+    assert (f.http.favicon, f.http.favicon_type) == (PNG, "image/png")
+
+
+def test_probes_stay_on_the_service(http_server):
+    """The path of a probe is put behind the address as it is, never read as another address."""
+    log: list = []
+    # (the test server makes one slash of two, so the request is listed with one)
+    port = http_server({"/": (200, {}, page("Login")), "/other.example.com/x": (200, {}, b"found")}, log=log)
+    rule = fpmod.Rule(body=fpmod._rx("found", "test"))
+    rule.path, rule.status = "//other.example.com/x", 200  # parse() refuses such a path
+    fp = fpmod.Fingerprint(id="odd", name="Odd", probe=[rule])
+    f = run(["127.0.0.1"], [port], [fp], rate=0).findings[0]
+    assert [path for _, path in log] == ["/", "/favicon.ico", "/other.example.com/x"]
+    assert f.fingerprint.id == "odd"
