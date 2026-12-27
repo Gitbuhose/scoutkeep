@@ -17,17 +17,21 @@ import secrets
 import sys
 import time
 from collections.abc import Callable
+from functools import lru_cache
 
-from sqlalchemy import select
+from sqlalchemy import Integer, cast, delete, select
 from sqlalchemy.orm import Session
 
 from . import db
-from .models import AdminUser
-from .settings import secret_key
+from .models import AdminUser, Setting
+from .settings import get_json, secret_key, set_json
 
 COOKIE = "scoutkeep_session"
 SESSION_SECONDS = 30 * 86400
 MIN_PASSWORD = 8
+# A session that was logged out, until it would have expired anyway: one row "revoked:<id>" with the
+# expiry in the table "setting". One row each, so that two logouts at the same time both count.
+REVOKED = "revoked:"
 _N, _R, _P = 2**14, 8, 1
 
 
@@ -68,10 +72,15 @@ def set_password(s: Session, password: str, name: str = "admin") -> AdminUser:
     return user
 
 
+@lru_cache
+def _no_user_hash() -> str:
+    return hash_password(secrets.token_hex(16))
+
+
 def authenticate(s: Session, name: str, password: str) -> AdminUser | None:
     user = s.scalars(select(AdminUser).where(AdminUser.name == name)).first()
     if user is None:
-        check_password(password, hash_password("x" * MIN_PASSWORD))  # same time with or without user
+        check_password(password, _no_user_hash())  # same time with or without user
         return None
     return user if check_password(password, user.password_hash) else None
 
@@ -116,20 +125,23 @@ def _sign(key: str, payload: str) -> str:
 
 
 def make_cookie(s: Session, user: AdminUser, now: float | None = None) -> str:
-    """user id, expiry and a fingerprint of the password hash: a new password ends old sessions."""
+    """user id, expiry, a fingerprint of the password hash (a new password ends old sessions) and an id
+    of this session (logging out ends this one, see end_session)."""
     expires = int((now or time.time()) + SESSION_SECONDS)
     pw = hashlib.sha256(user.password_hash.encode()).hexdigest()[:16]
-    payload = f"{user.id}.{expires}.{pw}"
+    payload = f"{user.id}.{expires}.{pw}.{secrets.token_hex(8)}"
     return f"{payload}.{_sign(secret_key(s), payload)}"
 
 
-def read_cookie(s: Session, value: str | None, now: float | None = None) -> AdminUser | None:
+def _session(s: Session, value: str | None, now: float | None = None) -> tuple[AdminUser, str, int] | None:
+    """The user, the session id and the expiry of a valid cookie."""
     if not value:
         return None
     try:
-        uid, expires, pw, sig = value.split(".")
+        uid, expires, pw, sid, sig = value.split(".")
         # as bytes: compare_digest refuses text with other characters than ASCII
-        if not hmac.compare_digest(sig.encode(), _sign(secret_key(s), f"{uid}.{expires}.{pw}").encode()):
+        payload = f"{uid}.{expires}.{pw}.{sid}"
+        if not hmac.compare_digest(sig.encode(), _sign(secret_key(s), payload).encode()):
             return None
         if int(expires) < (now or time.time()):
             return None
@@ -138,7 +150,35 @@ def read_cookie(s: Session, value: str | None, now: float | None = None) -> Admi
         return None
     if user is None or hashlib.sha256(user.password_hash.encode()).hexdigest()[:16] != pw:
         return None
-    return user
+    if get_json(s, REVOKED + sid) is not None:
+        return None
+    return user, sid, int(expires)
+
+
+def read_cookie(s: Session, value: str | None, now: float | None = None) -> AdminUser | None:
+    found = _session(s, value, now)
+    return found[0] if found else None
+
+
+def end_session(s: Session, value: str | None, now: float | None = None) -> None:
+    """Logging out: the cookie is no longer accepted, also not a copy of it in another place."""
+    found = _session(s, value, now)
+    if found is None:
+        return
+    _user, sid, expires = found
+    set_json(s, REVOKED + sid, expires)
+
+
+def forget_ended_sessions(s: Session, now: float | None = None) -> None:
+    """Removes the logouts of sessions that have expired meanwhile. In a transaction of its own, after
+    end_session: one statement over all these rows gets in the way of logouts at the same time
+    (MySQL locks the whole range), and a logout must not fail for it."""
+    s.execute(
+        delete(Setting).where(
+            Setting.key.startswith(REVOKED, autoescape=True),
+            cast(Setting.value, Integer) < int(now or time.time()),
+        )
+    )
 
 
 def admin_main(argv: list[str] | None = None) -> int:

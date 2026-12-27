@@ -44,6 +44,7 @@ log = logging.getLogger(__name__)
 APP = "scoutkeep"
 FORMAT = 1
 MAX_BYTES = 64 * 1024 * 1024  # of a file to load; favicons are the bulk of it, up to 80 kB as text each
+KEEP_COPIES = 5  # of the state before a backup was loaded, in <data_dir>/backups
 FINGERPRINT_FILE = re.compile(r"[^./\\\0][^/\\\0]{0,95}\.ya?ml")
 
 
@@ -220,6 +221,32 @@ def _own_fingerprints(folder: Path) -> dict[str, str]:
         except (OSError, ValueError) as e:
             log.warning("fingerprint %s is not in the backup: %s", f, e)
     return out
+
+
+def keep_copy(s: Session, folder: Path, fingerprints_dir: Path) -> Path | None:
+    """Before a backup is loaded: what is there now, as a backup file in the data directory, so that
+    the wrong file is not the end of it. The newest KEEP_COPIES stay. None: nothing to keep yet (a new
+    installation)."""
+    used = s.scalar(select(func.count()).select_from(Service)) or s.scalar(
+        select(func.count()).select_from(Tile)
+    )
+    if not used and load_scan(s) == ScanSettings() and not _own_fingerprints(fingerprints_dir):
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    # to the microsecond: the names sort by time, also two copies of the same second
+    path = folder / f"before-restore-{utcnow():%Y%m%d-%H%M%S-%f}.json"
+    tmp = folder / f".{path.name}.tmp"
+    try:
+        tmp.touch(mode=0o600)  # it holds the addresses of the network
+        tmp.write_bytes(dump(s, fingerprints_dir))
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    for old in sorted(folder.glob("before-restore-*.json"))[:-KEEP_COPIES]:
+        with contextlib.suppress(OSError):
+            old.unlink()
+    log.info("the state before loading a backup is kept in %s", path)
+    return path
 
 
 # --- load ---------------------------------------------------------------------------------------

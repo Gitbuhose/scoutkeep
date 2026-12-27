@@ -368,7 +368,7 @@ def test_nothing_changes_when_loading_fails(tmp_path, web, monkeypatch, caplog):
 
     def error(r) -> str:
         assert r.status_code == 303 and content() == before
-        return unquote(r.headers["location"].split("error=")[1])
+        return unquote(r.headers["location"].split("error=")[1].split("&es=")[0])
 
     assert "confirm" in error(upload(web, fewer, replace=""))
     assert "choose a backup file" in error(web.post("/settings/backup", data={"replace": "1"}))
@@ -387,3 +387,60 @@ def test_nothing_changes_when_loading_fails(tmp_path, web, monkeypatch, caplog):
     folder.rmdir()
     folder.write_text("a file where the folder should be")
     assert "could not be loaded" in error(upload(web, fewer))
+
+
+# --- the copy of what was there -------------------------------------------------------------------
+
+
+def copies(tmp_path) -> list:
+    return sorted((tmp_path / "backups").glob("*"))
+
+
+def test_what_was_there_is_kept_before_a_backup_replaces_it(tmp_path, web):
+    fill(tmp_path / "fingerprints")
+    data, before = web.get("/settings/backup").content, content()
+    assert upload(web, change(data, "categories", [])).headers["location"] == "/?toast=loaded"
+    assert content() != before
+    (kept,) = copies(tmp_path)
+    assert kept.name.startswith("before-restore-") and kept.stat().st_mode & 0o777 == 0o600
+    # the copy is a backup like any other: loading it brings everything back
+    assert upload(web, kept.read_bytes()).headers["location"] == "/?toast=loaded"
+    assert content() == before
+    assert len(copies(tmp_path)) == 2 and copies(tmp_path)[0] == kept  # in the same second: both stay
+    assert "backups of the data directory" in web.get("/settings").text
+    assert "Ordner backups" in web.get("/settings?lang=de").text
+
+
+def test_a_new_installation_keeps_no_copy_and_old_copies_go(tmp_path, web):
+    data = web.get("/settings/backup").content
+    assert upload(web, data).headers["location"] == "/?toast=loaded"
+    assert not (tmp_path / "backups").exists()
+    # own ports alone are worth keeping
+    with db.session() as s, s.begin():
+        save_scan(s, ScanSettings(ports=[8123]))
+    assert upload(web, data).headers["location"] == "/?toast=loaded"
+    assert len(copies(tmp_path)) == 1 and b"8123" in copies(tmp_path)[0].read_bytes()
+    copies(tmp_path)[0].unlink()
+    fill(tmp_path / "fingerprints")
+    data = web.get("/settings/backup").content
+    made: list = []
+    for _ in range(backup.KEEP_COPIES + 2):
+        assert upload(web, data).headers["location"] == "/?toast=loaded"
+        made += [p for p in copies(tmp_path) if p not in made[-backup.KEEP_COPIES :]]
+    assert len(made) == backup.KEEP_COPIES + 2
+    assert copies(tmp_path) == made[-backup.KEEP_COPIES :]  # the newest stay
+    assert not list((tmp_path / "backups").glob(".*"))
+
+
+def test_a_backup_is_not_loaded_when_the_copy_cannot_be_written(tmp_path, web):
+    fill(tmp_path / "fingerprints")
+    data, before = web.get("/settings/backup").content, content()
+    (tmp_path / "backups").write_text("a file where the folder should be")
+    r = upload(web, change(data, "categories", []))
+    assert "could not be loaded" in unquote(r.headers["location"]) and content() == before
+
+
+def test_a_refused_file_leaves_no_copy(tmp_path, web):
+    fill(tmp_path / "fingerprints")
+    assert "error=" in upload(web, b"x").headers["location"]
+    assert not (tmp_path / "backups").exists()

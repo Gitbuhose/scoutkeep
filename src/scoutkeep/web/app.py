@@ -8,13 +8,17 @@ page when the server-sent events stream (/events) says that something changed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
 import math
 import re
+import secrets
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,6 +43,7 @@ from ..scanner.core import MAX_CONCURRENCY, host_key
 from ..scanner.targets import SPEC_PATTERN, RangeError, clean_spec, expand, parse, parse_ports
 from ..settings import Exclusion, ScanRange, load_scan, load_scanned, save_scan
 from .fmt import Fmt, color, initials, now_local
+from .guard import MAX_BODY, BodyLimit, HostCheck, SecurityHeaders, parse_hosts, parse_origins
 from .i18n import pick_lang, translator
 
 log = logging.getLogger(__name__)
@@ -63,6 +68,26 @@ ASSET_FILES = ("scoutkeep.css", "leitstand.css", "scoutkeep.js", "logo.svg", "lo
 ASSETS = hashlib.sha256(b"".join((HERE / "static" / n).read_bytes() for n in ASSET_FILES)).hexdigest()[:12]
 EVENTS_POLL = 2.0
 EVENTS_KEEPALIVE = 15.0
+# Open event streams at the same time, in all and from one address (people behind a reverse proxy
+# that is not in SCOUTKEEP_TRUSTED_PROXIES count as one address). A browser beyond that is asked to
+# come back after EVENTS_RETRY_FULL seconds and has no live refresh until a place is free.
+MAX_STREAMS = 200
+MAX_STREAMS_PER_CLIENT = 50
+EVENTS_RETRY_FULL = 30
+
+
+class EventStream(StreamingResponse):
+    """An event stream that gives its place back when it ends, however it ends."""
+
+    def __init__(self, *args, release, **kw):
+        super().__init__(*args, **kw)
+        self.release = release
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.release()
 
 
 class Redirect(Exception):
@@ -70,9 +95,9 @@ class Redirect(Exception):
         self.url = url
 
 
-def worker_status() -> dict:
-    with db.session() as s:
-        row = s.scalars(select(WorkerHeartbeat).where(WorkerHeartbeat.name == "scanner")).first()
+def worker_status(s: Session) -> dict:
+    """In the session of the caller: a second connection per request can use up the pool."""
+    row = s.scalars(select(WorkerHeartbeat).where(WorkerHeartbeat.name == "scanner")).first()
     if row is None:
         return {"running": False, "seen_at": None, "version": None}
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -258,7 +283,7 @@ def scan_view(s: Session, f: Fmt) -> dict:
         "history": history,
         "next": nxt,
         "percent": percent,
-        "worker": worker_status(),
+        "worker": worker_status(s),
         "addresses": sum(_count(r.spec) for r in cfg.ranges),
         "interval": interval,
         "status_interval": get_settings().status_interval,
@@ -467,7 +492,7 @@ def state_token(s: Session, scope: str = "dashboard", latency: bool = False) -> 
     cats = s.execute(select(Category.id, Category.name, Category.position).order_by(Category.id)).all()
     run = discovery.active_run(s)
     last = s.scalar(select(func.max(ScanRun.id)).where(ScanRun.kind == "full"))
-    w = worker_status()["running"]
+    w = worker_status(s)["running"]
     scan = run and (run.id, run.status, run.done if scope == "scans" else None)
     raw = repr((new, tiles, cats, scan, last, w))
     if scope == "map":
@@ -480,6 +505,29 @@ def state_token(s: Session, scope: str = "dashboard", latency: bool = False) -> 
             sorted((i, round(ms)) for i, ms in s.execute(select(Tile.id, Tile.latency_ms)) if ms is not None)
         )
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+class TokenCache:
+    """The state token of each kind of page, for all event streams together: however many browsers
+    listen, the database is asked at most once per EVENTS_POLL / 2 for each kind."""
+
+    def __init__(self) -> None:
+        self.values: dict[tuple, tuple[float, str]] = {}
+        self.locks: dict[tuple, asyncio.Lock] = {}
+
+    async def get(self, scope: str, latency: bool) -> str:
+        key = (scope, latency)
+        async with self.locks.setdefault(key, asyncio.Lock()):
+            at, token = self.values.get(key, (0.0, ""))
+            if not token or time.monotonic() - at >= EVENTS_POLL / 2:
+                token = await run_in_threadpool(self._compute, scope, latency)
+                self.values[key] = (time.monotonic(), token)
+            return token
+
+    @staticmethod
+    def _compute(scope: str, latency: bool) -> str:
+        with db.session() as s:
+            return state_token(s, scope, latency=latency)
 
 
 # --- the app ------------------------------------------------------------------------------------
@@ -597,7 +645,24 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             resp.set_cookie("theme", theme, max_age=365 * 86400, samesite="lax")
         return resp
 
+    # The text of an error travels in the address of the page that shows it. It is signed, so that only
+    # a text from ScoutKeep is shown, not one somebody put into a link. The key lives as long as the
+    # process: such an address is used once, right after the redirect.
+    flash_key = secrets.token_bytes(32)
+
+    def error_sig(path: str, text: str) -> str:
+        """For this text on this page."""
+        return hmac.new(flash_key, f"{path}\0{text}".encode(), hashlib.sha256).hexdigest()[:16]
+
+    def error_of(request: Request) -> str | None:
+        text, sig = request.query_params.get("error"), request.query_params.get("es", "")
+        if text and hmac.compare_digest(sig.encode(), error_sig(request.url.path, text).encode()):
+            return text
+        return None
+
     def back(url: str, **params: object) -> RedirectResponse:
+        if params.get("error") is not None:
+            params["es"] = error_sig(url.split("?")[0], str(params["error"]))
         q = "&".join(f"{k}={quote(str(v))}" for k, v in params.items() if v is not None)
         return RedirectResponse(url + (("&" if "?" in url else "?") + q if q else ""), status_code=303)
 
@@ -866,7 +931,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         key = request.query_params.get("toast")
         sid = request.query_params.get("svc")
         if not key:
-            return {"toast": None, "error": request.query_params.get("error")}
+            return {"toast": None, "error": error_of(request)}
         t = translator(lang_of(request))
         name = ""
         if sid and sid.isdigit() and (svc := s.get(Service, int(sid))):
@@ -893,7 +958,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             undo = {"action": f"/discovered/{sid}/state", "state": prev}
             if request.url.path == "/":
                 undo["origin"] = "dashboard"
-        return {"toast": texts.get(key), "undo": undo, "error": request.query_params.get("error")}
+        return {"toast": texts.get(key), "undo": undo, "error": error_of(request)}
 
     # --- tiles --------------------------------------------------------------------------------
 
@@ -941,7 +1006,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "categories": [c.name for c in categories(s)],
                 "service_id": None,
             }
-            return render(request, "tile_page.html", s, form=form, error=request.query_params.get("error"))
+            return render(request, "tile_page.html", s, form=form, error=error_of(request))
 
     @app.post("/tiles")
     def tile_create(
@@ -999,7 +1064,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "service_id": tile.service_id,
                 "tile_id": tile.id,
             }
-            return render(request, "tile_page.html", s, form=form, error=request.query_params.get("error"))
+            return render(request, "tile_page.html", s, form=form, error=error_of(request))
 
     @app.post("/tiles/{tile_id:int}")
     def tile_update(
@@ -1053,10 +1118,18 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     @app.post("/tiles/order")
     async def tile_order(request: Request):
         """{"categories": [{"id": 3, "tiles": [5, 2]}, ...]} from drag and drop."""
+
+        def logged_in() -> bool:
+            with db.session() as s:
+                return user_of(request, s) is not None
+
+        if not await run_in_threadpool(logged_in):  # before the body is read
+            return JSONResponse({"ok": False}, status_code=403)
         try:
             body = await request.json()
             wanted = [(int(c["id"]), [int(t) for t in c["tiles"]]) for c in body["categories"]]
-        except (ValueError, KeyError, TypeError):
+        # OverflowError: int(Infinity); RecursionError: brackets nested thousands deep
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
             return JSONResponse({"ok": False}, status_code=400)
 
         def save() -> Response:
@@ -1282,7 +1355,9 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                     return back("/settings", error="Please choose a backup file first.")
                 if not replace:
                     return back("/settings", error="Please confirm that the backup replaces what is there.")
-                backup.restore(s, backup.read(file.file.read(backup.MAX_BYTES + 1)), fingerprints_dir())
+                loaded = backup.read(file.file.read(backup.MAX_BYTES + 1))
+                backup.keep_copy(s, get_settings().data_dir / "backups", fingerprints_dir())
+                backup.restore(s, loaded, fingerprints_dir())
         except backup.BackupError as e:  # translated here: the message carries values
             return back("/settings", error=t(e.text, **e.params))
         except (DBAPIError, OSError) as e:
@@ -1349,7 +1424,18 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         return log_in(request, resp, cookie)
 
     @app.post("/logout")
-    def logout() -> RedirectResponse:
+    def logout(request: Request) -> RedirectResponse:
+        for attempt in (1, 2):  # twice: two logouts at once can be in each other's way (MySQL)
+            try:
+                with db.session() as s, s.begin():
+                    auth.end_session(s, request.cookies.get(auth.COOKIE))
+                break
+            except DBAPIError as e:  # the browser forgets the cookie in any case
+                if attempt == 2:
+                    kind = type(e.orig).__name__
+                    log.warning("logout: the session could not be ended in the database: %s", kind)
+        with contextlib.suppress(DBAPIError), db.session() as s, s.begin():
+            auth.forget_ended_sessions(s)  # tidying up; the next logout tries again
         resp = RedirectResponse("/", status_code=303)
         resp.delete_cookie(auth.COOKIE)
         return resp
@@ -1403,14 +1489,20 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     async def library_icon(request: Request, slug: str) -> Response:
         """An icon of the dashboard-icons collection, fetched once and kept in data_dir/icons."""
 
-        def allowed() -> bool:
+        def allowed() -> tuple[bool, bool]:
+            """May see icons at all; may ask for any icon of the collection (the admin, in the tile
+            form) or only for those the dashboard shows."""
             with db.session() as s:
-                return may_view(request, s)
+                if user_of(request, s) is not None:
+                    return True, True
+                on_tile = select(Tile.id).where(Tile.icon_kind == "lib", Tile.icon_ref == slug)
+                return may_view(request, s), s.scalars(on_tile).first() is not None
 
-        if not await run_in_threadpool(allowed):
+        may_see, known = await run_in_threadpool(allowed)
+        if not may_see:
             return Response(status_code=403)
         base = get_settings().icon_url.rstrip("/")
-        if not SLUG.match(slug) or not base:
+        if not SLUG.match(slug) or not base or not known:
             return Response(status_code=404)
         folder = get_settings().data_dir / "icons"
         for ext, mime in (("svg", "image/svg+xml"), ("png", "image/png")):
@@ -1452,22 +1544,41 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
 
     # --- events and health ------------------------------------------------------------------
 
+    tokens = TokenCache()
+    streams = {"open": 0}
+    per_client: Counter[str] = Counter()
+
     @app.get("/events")
     async def events(request: Request, scope: str = "dashboard") -> Response:
         """scope=dashboard: tiles and suggestions; scans: also the progress of a running scan; map: also
         every service and the scan ranges."""
+        scope = scope if scope in ("scans", "map") else "dashboard"
         latency = scope == "dashboard" and theme_of(request) == "leitstand"
 
         def allowed() -> bool:
             with db.session() as s:
-                return may_view(request, s, public=scope not in ("scans", "map"))  # pages of the admin
+                return may_view(request, s, public=scope == "dashboard")  # the others: pages of the admin
 
         if not await run_in_threadpool(allowed):
             return Response(status_code=403)
+        address = request.client.host if request.client else ""
+        headers = {"cache-control": "no-cache", "x-accel-buffering": "no"}
+        if streams["open"] >= MAX_STREAMS or per_client[address] >= MAX_STREAMS_PER_CLIENT:
+            # full: the stream ends at once, and the browser asks again by itself, but later
+            text = f"retry: {EVENTS_RETRY_FULL * 1000}\n\n"
+            return Response(text, media_type="text/event-stream", headers=headers)
+        streams["open"] += 1
+        per_client[address] += 1
+        released = False
 
-        def token() -> str:
-            with db.session() as s:
-                return state_token(s, scope, latency=latency)
+        def release() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                streams["open"] -= 1
+                per_client[address] -= 1
+                if not per_client[address]:
+                    del per_client[address]
 
         async def stream():
             last, quiet, sent = None, 0.0, 0
@@ -1475,7 +1586,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             while True:
                 if await request.is_disconnected():
                     return
-                tok = await run_in_threadpool(token)
+                tok = await tokens.get(scope, latency)
                 if tok != last:
                     yield f"event: changed\ndata: {json.dumps(tok)}\n\n"
                     last, quiet, sent = tok, 0.0, sent + 1
@@ -1487,15 +1598,35 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 await asyncio.sleep(EVENTS_POLL)
                 quiet += EVENTS_POLL
 
-        return StreamingResponse(
-            stream(),
-            media_type="text/event-stream",
-            headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
-        )
+        return EventStream(stream(), media_type="text/event-stream", headers=headers, release=release)
 
     @app.get("/healthz")
     def healthz() -> JSONResponse:
-        w = worker_status()
+        with db.session() as s:
+            w = worker_status(s)
         return JSONResponse({"status": "ok", "version": __version__, "worker_running": w["running"]})
 
+    # --- guards (see guard.py); the one added last sees a request first -------------------------
+
+    async def body_limit(scope) -> int | Response:
+        """1 MiB for everything; only the admin's backup file may be larger. Without a login such an
+        upload is not read at all."""
+        if scope["method"] != "POST" or scope["path"] != "/settings/backup":
+            return MAX_BODY
+        request = Request(scope)
+
+        def logged_in() -> bool:
+            with db.session() as s:
+                return user_of(request, s) is not None
+
+        if await run_in_threadpool(logged_in):
+            return backup.MAX_BYTES + MAX_BODY  # the file and the rest of the form
+        declared = request.headers.get("content-length", "")
+        if declared.isascii() and declared.isdigit() and int(declared) <= MAX_BODY:
+            return MAX_BODY  # small: the route itself sends the browser to the login
+        return RedirectResponse("/login?next=/settings", status_code=303)
+
+    app.add_middleware(BodyLimit, limit_for=body_limit)
+    app.add_middleware(HostCheck, allowed=parse_hosts(get_settings().allowed_hosts))
+    app.add_middleware(SecurityHeaders, frame_ancestors=parse_origins(get_settings().frame_ancestors))
     return app

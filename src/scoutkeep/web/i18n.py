@@ -369,6 +369,10 @@ DE = {
     "Replace the tiles, services and scan settings that are here now": (
         "Kacheln, Dienste und Scan-Einstellungen ersetzen, die jetzt hier sind"
     ),
+    "What is here now is kept first: as a backup file in the folder backups of the data directory (the last five).": (
+        "Was jetzt hier ist, wird vorher aufgehoben: als Backup-Datei im Ordner backups des Datenverzeichnisses "
+        "(die letzten fünf)."
+    ),
     "Please choose a backup file first.": "Bitte zuerst eine Backup-Datei auswählen.",
     "Please confirm that the backup replaces what is there.": "Bitte bestätige, dass das Backup ersetzt, was da ist.",
     "The backup is loaded. ScoutKeep now checks what is running, that can take a few minutes.": (
