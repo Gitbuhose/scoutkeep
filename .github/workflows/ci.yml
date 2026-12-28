@@ -23,8 +23,9 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        # Pull requests: the oldest supported version, it finds the use of anything newer.
-        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11"]' || '["3.11", "3.12", "3.13"]') }}
+        # Pull requests: the oldest supported version, it finds the use of anything newer. Merges: all
+        # of them up to the version of the Docker image (deploy/docker/Dockerfile); raise both together.
+        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11"]' || '["3.11", "3.12", "3.13", "3.14", "3.15"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
