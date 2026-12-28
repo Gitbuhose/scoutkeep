@@ -1060,6 +1060,26 @@ def test_progress_says_when_only_the_probes_are_left(admin):
     assert "All 100 connections are tried, 7 ports are open." in page and "so far" not in page
 
 
+def test_live_refresh_brings_the_last_rounds_too(admin):
+    def rows(text: str) -> str:
+        return re.search(r'<tbody id="scan-history"[^>]*>(.*?)</tbody>', text, re.S)[1]
+
+    page = admin.get("/scans").text
+    assert "No round yet." in rows(page) and "hx-swap-oob" not in page
+    with db.session() as s, s.begin():
+        run = discovery.request_scan(s)
+        run.status = "running"
+    part = admin.get("/part/scan-status").text
+    assert '<template><tbody id="scan-history" hx-swap-oob="true">' in part
+    assert "started by hand" in rows(part) and "running" in rows(part)
+    with db.session() as s, s.begin():
+        run = s.get(ScanRun, run.id)
+        run.status, run.found, run.new, run.finished_at = "done", 14, 2, run.started_at
+    part = admin.get("/part/scan-status").text
+    assert "all good" in rows(part) and "2 new" in rows(part) and "running" not in rows(part)
+    assert rows(part) == rows(admin.get("/scans").text)
+
+
 def test_reason_of_a_failed_scan_is_translated(admin):
     with db.session() as s, s.begin():
         run_id = discovery.request_scan(s).id
