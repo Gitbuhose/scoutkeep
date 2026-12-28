@@ -769,6 +769,17 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
     def categories(s: Session) -> list[Category]:
         return list(s.scalars(select(Category).order_by(Category.position, Category.id)))
 
+    def find_category(cats: list[Category], name: str) -> Category | None:
+        """The category of this name, else one that only differs in upper and lower case."""
+        same = [c for c in cats if c.name.casefold() == name.casefold()]
+        return next((c for c in same if c.name == name), same[0] if same else None)
+
+    def category_choice(s: Session, name: str) -> dict:
+        """For the tile form: the categories to choose from, and the chosen or suggested one."""
+        cats = categories(s)
+        found = find_category(cats, name)
+        return {"category": found.name if found else name, "categories": [c.name for c in cats]}
+
     def accept_form(s: Session, service_id: int, f: Fmt) -> dict | None:
         svc = s.get(Service, service_id)
         if svc is None:
@@ -777,13 +788,12 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         return {
             "action": f"/discovered/{svc.id}/accept",
             "name": v["suggested_name"],
-            "category": v["category"],
+            **category_choice(s, v["category"]),
             "url": svc.url,
             "public_url": "",
             "icon_kind": "lib" if v["icon_slug"] else ("favicon" if v["favicon"] else "letter"),
             "icon_ref": v["icon_slug"] or "",
             "favicon": v["favicon"],
-            "categories": [c.name for c in categories(s)],
             "service_id": svc.id,
         }
 
@@ -807,14 +817,23 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             raise Redirect(f"/discovered?accept={service_id}")
 
     def get_category(s: Session, name: str) -> Category:
-        name = " ".join(name.split())[:64] or translator("en")("Tools")
-        cat = s.scalars(select(Category).where(Category.name == name)).first()
+        cats, clean = categories(s), " ".join(name.split())[:64]
+        cat = find_category(cats, name) or find_category(cats, clean)
+        if cat is None:  # MySQL also takes names that only differ in accents for the same
+            cat = s.scalars(select(Category).where(Category.name == clean)).first()
         if cat is None:
             pos = s.scalar(select(func.max(Category.position))) or 0
-            cat = Category(name=name, position=pos + 1)
+            cat = Category(name=clean, position=pos + 1)
             s.add(cat)
             s.flush()
         return cat
+
+    def clean_category(category: str, new_category: str) -> str:
+        """The chosen category; the choice "New category" is empty, then the name is in the text field."""
+        name = category if category.strip() else new_category
+        if not name.strip():
+            raise ValueError("Please give the new category a name.")
+        return name
 
     def clean_tile_form(
         name: str, url: str, icon_kind: str, icon_ref: str
@@ -855,6 +874,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         service_id: int,
         name: str = Form(""),
         category: str = Form(""),
+        new_category: str = Form(""),
         url: str = Form(""),
         public_url: str = Form(""),
         icon_kind: str = Form("letter"),
@@ -868,6 +888,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             try:
                 name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
                 public = clean_public_url(public_url)
+                category = clean_category(category, new_category)
             except ValueError as e:
                 return back(f"/discovered?accept={service_id}", error=str(e))
             if svc.tile is None:
@@ -997,13 +1018,12 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             form = {
                 "action": "/tiles",
                 "name": "",
-                "category": t("Tools"),
+                **category_choice(s, t("Tools")),
                 "url": "https://",
                 "public_url": "",
                 "icon_kind": "letter",
                 "icon_ref": "",
                 "favicon": None,
-                "categories": [c.name for c in categories(s)],
                 "service_id": None,
             }
             return render(request, "tile_page.html", s, form=form, error=error_of(request))
@@ -1013,6 +1033,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         request: Request,
         name: str = Form(""),
         category: str = Form(""),
+        new_category: str = Form(""),
         url: str = Form(""),
         public_url: str = Form(""),
         icon_kind: str = Form("letter"),
@@ -1023,6 +1044,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             try:
                 name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
                 public = clean_public_url(public_url)
+                category = clean_category(category, new_category)
             except ValueError as e:
                 return back("/tiles/new", error=str(e))
             if icon_kind == "favicon":
@@ -1052,7 +1074,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             form = {
                 "action": f"/tiles/{tile.id}",
                 "name": tile.name,
-                "category": tile.category.name,
+                **category_choice(s, tile.category.name),
                 "url": tile.url,
                 "public_url": tile.public_url or "",
                 "icon_kind": tile.icon_kind,
@@ -1060,7 +1082,6 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
                 "favicon": f"/icons/service/{tile.service_id}"
                 if tile.service and tile.service.favicon_type
                 else None,
-                "categories": [c.name for c in categories(s)],
                 "service_id": tile.service_id,
                 "tile_id": tile.id,
             }
@@ -1072,6 +1093,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         tile_id: int,
         name: str = Form(""),
         category: str = Form(""),
+        new_category: str = Form(""),
         url: str = Form(""),
         public_url: str = Form(""),
         icon_kind: str = Form("letter"),
@@ -1085,6 +1107,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
             try:
                 name, url, icon_kind, ref = clean_tile_form(name, url, icon_kind, icon_ref)
                 public = clean_public_url(public_url)
+                category = clean_category(category, new_category)
             except ValueError as e:
                 return back(f"/tiles/{tile_id}/edit", error=str(e))
             move_tile(s, tile, url)

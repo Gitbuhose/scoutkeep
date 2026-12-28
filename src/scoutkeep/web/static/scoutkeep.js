@@ -167,7 +167,8 @@
     if (!form || form.dataset.ready) return;
     form.dataset.ready = "1";
     var name = form.querySelector("[data-field=name]");
-    var cat = form.querySelector("[data-field=cat]");
+    var cat = form.querySelector("[data-field=cat]"); // empty value: a new category, its name is in newCat
+    var newCat = form.querySelector("[data-field=new-cat]");
     var ref = form.querySelector("[data-field=icon]");
     var pName = form.querySelector("[data-preview-name]");
     var pCat = form.querySelector("[data-preview-cat]");
@@ -182,7 +183,8 @@
     function update() {
       var l = letters(name.value);
       pName.textContent = name.value;
-      pCat.textContent = cat.value;
+      pCat.textContent = cat.value || newCat.value;
+      newCat.required = !cat.value;
       form.querySelectorAll("[data-choice=letter] .ico, [data-choice=lib] .ico:not(.img)").forEach(function (s) {
         if (!s.querySelector("img")) s.textContent = l;
       });
@@ -219,7 +221,11 @@
       update();
     }
     name.addEventListener("input", update);
-    cat.addEventListener("input", update);
+    cat.addEventListener("change", function () {
+      update();
+      if (!cat.value) newCat.focus();
+    });
+    newCat.addEventListener("input", update);
     var timer;
     ref.addEventListener("input", function () {
       clearTimeout(timer);

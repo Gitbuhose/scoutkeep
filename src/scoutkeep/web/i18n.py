@@ -155,6 +155,10 @@ DE = {
     "Tile": "Kachel",
     "This is how the tile will look": "So soll die Kachel aussehen",
     "Category": "Kategorie",
+    "{name} (new)": "{name} (neu)",
+    "New category …": "Neue Kategorie …",
+    "Name of the new category": "Name der neuen Kategorie",
+    "Please give the new category a name.": "Bitte gib der neuen Kategorie einen Namen.",
     "Address": "Adresse",
     "Subdomain (optional)": "Subdomain (optional)",
     "If set, the tile opens the subdomain, otherwise the address above. The status check always uses the address above.": (

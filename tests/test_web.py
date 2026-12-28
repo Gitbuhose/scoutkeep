@@ -271,6 +271,61 @@ def tabs_and_sections(page: str) -> tuple[list[str], list[str], list[str]]:
     return tabs, chosen, shown
 
 
+def category_options(html: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """The choices for the category as (value, text), and the values of the selected ones."""
+    box = html.split('<select name="category"')[1].split("</select>")[0]
+    found = re.findall(r'<option value="([^"]*)"([^>]*)>([^<]*)</option>', box)
+    return [(v, text) for v, _, text in found], [v for v, attrs, _ in found if "selected" in attrs]
+
+
+def test_the_tile_form_offers_the_categories_to_choose_from(admin):
+    new = ("", "New category …")
+    # nothing there yet: the suggestion says that it would be a new category
+    assert category_options(admin.get("/tiles/new").text) == ([("Tools", "Tools (new)"), new], ["Tools"])
+    for name in ("Network", "Storage", "smart home"):
+        admin.post("/tiles", data={"name": name, "category": name, "url": "http://192.0.2.5/"})
+    there = [(c, c) for c in ("Network", "Storage", "smart home")]
+    with db.session() as s:
+        nas = s.scalars(select(Tile).where(Tile.name == "Storage")).one()
+    assert category_options(admin.get(f"/tiles/{nas.id}/edit").text) == ([*there, new], ["Storage"])
+    sid = add_service(title="Grafana", fingerprint="grafana")
+    page = admin.get(f"/discovered/{sid}/accept", headers={"hx-request": "true"}).text
+    assert category_options(page) == ([*there, ("Monitoring", "Monitoring (new)"), new], ["Monitoring"])
+    # "Smart home" is suggested, "smart home" is there: that one is meant
+    sid = add_service(port=8123, title="Home Assistant", fingerprint="home-assistant")
+    page = admin.get(f"/discovered/{sid}/accept", headers={"hx-request": "true"}).text
+    assert category_options(page) == ([*there, new], ["smart home"])
+
+
+def test_a_new_category_from_the_tile_form(admin):
+    tile = {"name": "NAS", "category": "", "url": "http://192.0.2.5/"}
+    r = admin.post("/tiles", data=tile | {"new_category": "  My   things "})
+    assert r.headers["location"] == "/?edit=1"
+    # the same name typed again, in other letters, is no second category
+    admin.post("/tiles", data=tile | {"new_category": "my things"})
+    # a chosen category wins over a name that is left in the hidden field
+    admin.post("/tiles", data=tile | {"category": "My things", "new_category": "Left over"})
+    with db.session() as s:
+        assert [(c.name, len(c.tiles)) for c in s.scalars(select(Category))] == [("My things", 3)]
+        tid = s.scalars(select(Tile.id)).first()
+    # no name: nothing is saved, on all three ways to a tile
+    sid = add_service()
+    for url in ("/tiles", f"/tiles/{tid}", f"/discovered/{sid}/accept"):
+        r = admin.post(url, data=tile | {"name": "Changed", "new_category": " "})
+        assert "Please give the new category a name." in admin.get(r.headers["location"]).text
+    with db.session() as s:
+        assert {t.name for t in s.scalars(select(Tile))} == {"NAS"}
+        assert s.get(Service, sid).state == "new"
+    admin.post(f"/tiles/{tid}", data=tile | {"new_category": "Storage"})
+    admin.post(f"/discovered/{sid}/accept", data=tile | {"new_category": "Found"})
+    with db.session() as s:
+        assert [c.name for c in s.scalars(select(Category).order_by(Category.id))] == [
+            "My things",
+            "Storage",
+            "Found",
+        ]
+
+
 def test_category_tabs(admin):
     def add(name: str, category: str) -> None:
         admin.post("/tiles", data={"name": name, "category": category, "url": f"http://{name}.example.com/"})
@@ -1282,7 +1337,8 @@ def test_look_can_be_chosen_without_login_on_a_private_dashboard(monkeypatch, ad
 
 def test_an_icon_name_that_cannot_exist_is_not_stored(admin):
     for kind in ("letter", "lib"):
-        tile = {"name": kind, "url": "http://192.0.2.5/", "icon_kind": kind, "icon_ref": "My Icon!"}
+        tile = {"name": kind, "category": "Tools", "url": "http://192.0.2.5/"}
+        tile |= {"icon_kind": kind, "icon_ref": "My Icon!"}
         admin.post("/tiles", data=tile)
     with db.session() as s:
         assert s.execute(select(Tile.icon_kind, Tile.icon_ref)).all() == [("letter", None)] * 2
