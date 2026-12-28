@@ -1,0 +1,20 @@
+<tbody id="scan-history"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% for r in scan.history %}
+  <tr>
+    <th scope="row">{{ f.when(r.started_at) }}</th>
+    <td>{{ {"schedule": t("as planned"), "manual": t("started by hand"), "api": t("by API")}.get(r.trigger, r.trigger) }}</td>
+    <td>{{ f.seconds(r.started_at, r.finished_at) if r.finished_at else "–" }}</td>
+    <td>{{ r.found if r.status == "done" else "–" }}</td>
+    <td>{% if r.new %}<span class="new-chip">{{ t("{n} new", n=r.new) }}</span>{% else %}–{% endif %}</td>
+    <td>
+      {% if r.status == "done" %}<span class="good">{{ t("all good") }}</span>
+      {% elif r.status == "cancelled" %}<span class="muted">{{ t("stopped") }}</span>
+      {% elif r.status == "failed" %}<span class="badtext" title="{{ t(r.error or '') }}">{{ t("failed: {error}", error=t(r.error or "?")) }}</span>
+      {% elif r.status == "queued" %}<span class="muted">{{ t("waiting") }}</span>
+      {% else %}<span class="muted">{{ t("running") }}</span>{% endif %}
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6" class="muted">{{ t("No round yet.") }}</td></tr>
+  {% endfor %}
+</tbody>

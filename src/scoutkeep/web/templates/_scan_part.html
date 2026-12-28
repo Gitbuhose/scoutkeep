@@ -1,0 +1,5 @@
+{# The live refresh of the Scans page: the status on top and the rows of the last rounds. Only the rows, so
+   that the table keeps its place when it is scrolled sideways on a phone. The template element is for
+   the browser's HTML parser, which drops table rows outside a table; htmx unpacks it. #}
+{% include "_scan_status.html" %}
+<template>{% include "_scan_history.html" %}</template>

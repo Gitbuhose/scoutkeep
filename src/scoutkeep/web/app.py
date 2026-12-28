@@ -1187,7 +1187,7 @@ def create_app(migrate: bool = True, events_limit: int | None = None) -> FastAPI
         with db.session() as s:
             user = require_admin(request, s)
             return render(
-                request, "_scan_status.html", s, user=user, scan=scan_view(s, Fmt(lang_of(request)))
+                request, "_scan_part.html", s, oob=True, user=user, scan=scan_view(s, Fmt(lang_of(request)))
             )
 
     @app.post("/scans/start")
