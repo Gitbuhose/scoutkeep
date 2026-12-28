@@ -8,8 +8,19 @@
   </div>
   <label>{{ t("Name") }}<input type="text" name="name" value="{{ form.name }}" required maxlength="100" data-field="name"></label>
   <label>{{ t("Category") }}
-    <input type="text" name="category" value="{{ form.category }}" list="category-list" required maxlength="64" data-field="cat">
-    <datalist id="category-list">{% for c in form.categories %}<option value="{{ c }}">{% endfor %}</datalist>
+    <select name="category" data-field="cat">
+      {% for c in form.categories %}
+      <option value="{{ c }}"{% if c == form.category %} selected{% endif %}>{{ c }}</option>
+      {% endfor %}
+      {% if form.category not in form.categories %}
+      <option value="{{ form.category }}" selected>{{ t("{name} (new)", name=form.category) }}</option>
+      {% endif %}
+      <option value="" data-new-cat>{{ t("New category …") }}</option>
+    </select>
+  </label>
+  {# only shown while "New category" is chosen, see .new-cat in scoutkeep.css #}
+  <label class="new-cat">{{ t("Name of the new category") }}
+    <input type="text" name="new_category" maxlength="64" data-field="new-cat">
   </label>
   <label>{{ t("Address") }}<input type="url" name="url" value="{{ form.url }}" required maxlength="500"></label>
   <label>{{ t("Subdomain (optional)") }}
