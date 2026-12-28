@@ -45,7 +45,7 @@ jobs:
       run:
         working-directory: deploy/docker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Compose files
         run: |
           docker compose config --quiet
@@ -79,7 +79,7 @@ jobs:
       run:
         working-directory: deploy/docker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: UI, scan, restarts
         run: |
           parent=$(ip route show default | awk '{print $5; exit}')
