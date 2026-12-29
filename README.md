@@ -11,6 +11,7 @@
 <p align="center">
   <a href="#install-with-docker">Install</a> ·
   <a href="#first-steps">First steps</a> ·
+  <a href="#behind-a-reverse-proxy">Reverse proxy</a> ·
   <a href="#settings">Settings</a> ·
   <a href="#deutsch">Deutsch</a>
 </p>
@@ -144,6 +145,36 @@ starts both. Run it as root; the services themselves do not run as root. To upda
 /opt/scoutkeep/deploy/lxc/update.sh
 ```
 
+## Behind a reverse proxy
+
+To open ScoutKeep as `https://scout.example.com` through Nginx Proxy Manager, nginx, Caddy or Traefik, it
+needs two settings. In `docker-compose.yml`, under `environment:` (LXC: as `NAME=value` in
+`/etc/scoutkeep/config.env`):
+
+```yaml
+    environment:
+      SCOUTKEEP_ALLOWED_HOSTS: scout.example.com   # the name in the browser, without https://
+      SCOUTKEEP_TRUSTED_PROXIES: 192.0.2.5         # the address of the proxy
+```
+
+Then `docker compose up -d` (LXC: `systemctl restart scoutkeep-web`).
+
+In the proxy, the target is `http` (not `https`), the address of ScoutKeep and its port: `8080`, or `80` if
+ScoutKeep has an own address with `SCOUTKEEP_WEB_PORT: 80`. The proxy has to pass on the `Host` header and
+set `X-Forwarded-For` and `X-Forwarded-Proto`. Nginx Proxy Manager does all that by itself; there, enter
+the target under *Forward Hostname / IP* and *Forward Port*.
+
+If it does not work:
+
+| What you see | Cause |
+|---|---|
+| "ScoutKeep does not answer under the name ..." | that name is missing in `SCOUTKEEP_ALLOWED_HOSTS`, or the container was not started again after the change |
+| 502 or 504 | the proxy does not reach ScoutKeep: wrong address or port as the target, or `https` instead of `http` |
+| "cross-site request refused" when logging in or saving | the name or port that arrives at ScoutKeep is not the one in the browser: pass the `Host` header on; with another port than 443 also send it, in nginx `proxy_set_header Host $http_host;` |
+| 403 with a page of the proxy | an access list in the proxy does not let your device through |
+| The browser does not find the name | the DNS entry that points the name to the proxy is missing |
+| After wrong passwords, everybody has to wait | `SCOUTKEEP_TRUSTED_PROXIES` is missing or wrong, so all browsers count as one. `docker compose logs` shows at the start of each request the address it came from; if that is the proxy, enter exactly this address |
+
 ## Settings
 
 Environment variables (Docker: `environment:` in the compose file, LXC: `/etc/scoutkeep/config.env`),
@@ -169,10 +200,11 @@ Scan ranges, exclusions, ports, parallelism and rate limit are set in the UI und
 
 - MySQL/MariaDB: ScoutKeep keeps its tables in `utf8mb4` whatever the character set of the database,
   because page titles can hold any character.
-- Behind a reverse proxy: pass the `Host` header through or set `X-Forwarded-Host`; forms from
-  another origin are refused. If the proxy runs on another host or in another container, set
-  `SCOUTKEEP_TRUSTED_PROXIES` to its address. Otherwise all browsers look like one client to the brake on
-  wrong passwords (after 5 in a row up to 60 s wait), and the login cookie is not marked `Secure`.
+- `SCOUTKEEP_TRUSTED_PROXIES`: see [Behind a reverse proxy](#behind-a-reverse-proxy). Needed if the proxy
+  runs on another host or in another container. Otherwise all browsers look like one client to the brake
+  on wrong passwords (after 5 in a row up to 60 s wait), and the login cookie is not marked `Secure`.
+  Forms from another origin are refused; a proxy that changes the `Host` header has to set
+  `X-Forwarded-Host`.
 - Host names: ScoutKeep answers under its IP address and under names that exist only in your network
   (one word like `scoutkeep`, or ending in `.local`, `.lan`, `.internal`, `.home.arpa`). Under any other
   name, for example behind a reverse proxy, it answers only if the name is listed:
@@ -386,6 +418,36 @@ git clone https://github.com/Gitbuhose/scoutkeep.git /opt/scoutkeep
 `/etc/scoutkeep/config.env` und die systemd-Units `scoutkeep-web` und `scoutkeep-worker` an und
 startet beide. Aktualisieren mit `/opt/scoutkeep/deploy/lxc/update.sh`.
 
+### Hinter einem Reverse Proxy
+
+Damit ScoutKeep über Nginx Proxy Manager, nginx, Caddy oder Traefik als `https://scout.example.com`
+aufgeht, braucht es zwei Einstellungen. In der `docker-compose.yml` unter `environment:` (LXC: als
+`NAME=Wert` in `/etc/scoutkeep/config.env`):
+
+```yaml
+    environment:
+      SCOUTKEEP_ALLOWED_HOSTS: scout.example.com   # der Name im Browser, ohne https://
+      SCOUTKEEP_TRUSTED_PROXIES: 192.0.2.5         # die Adresse des Proxys
+```
+
+Danach `docker compose up -d` (LXC: `systemctl restart scoutkeep-web`).
+
+Im Proxy ist das Ziel `http` (nicht `https`), die Adresse von ScoutKeep und sein Port: `8080`, oder `80`,
+wenn ScoutKeep mit `SCOUTKEEP_WEB_PORT: 80` eine eigene Adresse hat. Der Proxy muss den `Host`-Header
+durchreichen und `X-Forwarded-For` und `X-Forwarded-Proto` setzen. Nginx Proxy Manager macht das von
+selbst; dort kommt das Ziel in *Forward Hostname / IP* und *Forward Port*.
+
+Wenn es nicht klappt:
+
+| Was du siehst | Ursache |
+|---|---|
+| „ScoutKeep antwortet nicht unter dem Namen ...“ | Der Name fehlt in `SCOUTKEEP_ALLOWED_HOSTS`, oder der Container wurde nach der Änderung nicht neu gestartet |
+| 502 oder 504 | Der Proxy erreicht ScoutKeep nicht: falsche Adresse oder falscher Port als Ziel, oder `https` statt `http` |
+| „cross-site request refused“ beim Anmelden oder Speichern | Bei ScoutKeep kommt ein anderer Name oder Port an, als im Browser steht: den `Host`-Header durchreichen; bei einem anderen Port als 443 auch diesen, in nginx mit `proxy_set_header Host $http_host;` |
+| 403 mit einer Seite des Proxys | Eine Zugriffsliste im Proxy lässt dein Gerät nicht durch |
+| Der Browser findet den Namen nicht | Es fehlt der DNS-Eintrag, der den Namen auf den Proxy zeigen lässt |
+| Nach falschen Passwörtern müssen alle warten | `SCOUTKEEP_TRUSTED_PROXIES` fehlt oder ist falsch, alle Browser zählen dann als einer. `docker compose logs` zeigt am Anfang jeder Anfrage die Adresse, von der sie kam; ist das die des Proxys, genau diese eintragen |
+
 ### Einstellungen
 
 Umgebungsvariablen (Docker: `environment:` in der Compose-Datei, LXC: `/etc/scoutkeep/config.env`), alle
@@ -393,9 +455,11 @@ optional. Die Tabelle steht oben unter [Settings](#settings), alle Werte mit Erk
 [`config.env.example`](deploy/config/config.env.example) (beides Englisch). Scanbereiche, Ausschlüsse, Ports,
 Parallelität und Rate-Limit werden in der Oberfläche unter *Scans* eingestellt.
 
-Hinter einem Reverse Proxy: den `Host`-Header durchreichen oder `X-Forwarded-Host` setzen, sonst werden
-Formulare abgelehnt. Läuft der Proxy auf einem anderen Host oder in einem anderen Container, dessen Adresse
-in `SCOUTKEEP_TRUSTED_PROXIES` eintragen.
+`SCOUTKEEP_TRUSTED_PROXIES`: siehe [Hinter einem Reverse Proxy](#hinter-einem-reverse-proxy). Nötig, wenn
+der Proxy auf einem anderen Host oder in einem anderen Container läuft. Sonst zählen bei der Bremse gegen
+falsche Passwörter (nach 5 in Folge bis zu 60 s Wartezeit) alle Browser als einer, und das Anmelde-Cookie
+ist nicht als `Secure` markiert. Formulare von einer fremden Herkunft werden abgelehnt; ein Proxy, der den
+`Host`-Header ändert, muss `X-Forwarded-Host` setzen.
 
 Hostnamen: ScoutKeep antwortet unter seiner IP-Adresse und unter Namen, die es nur im eigenen Netz gibt
 (ein Wort wie `scoutkeep` oder mit der Endung `.local`, `.lan`, `.internal`, `.home.arpa`). Unter jedem

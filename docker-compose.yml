@@ -21,6 +21,7 @@ services:
       SCOUTKEEP_TIMEZONE: UTC   # <- for example Europe/Berlin
       # SCOUTKEEP_THEME: leitstand   # default look, dark; all settings: README, "Settings"
       # SCOUTKEEP_ALLOWED_HOSTS: scout.example.com   # the name the UI is opened under, if not the IP address
+      # SCOUTKEEP_TRUSTED_PROXIES: 192.0.2.5   # the reverse proxy in front; README, "Behind a reverse proxy"
     volumes:
       - ./data:/var/lib/scoutkeep   # a local disk, not NFS/CIFS (SQLite)
     ports:
